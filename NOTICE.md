@@ -21,7 +21,9 @@ targeting `spark-ds41f` (DeepSeek-V4.1-Flash-1017).
 - **LoopCD-Hidden:** Contrastive depth extrapolation (`arXiv:2610.02185`) and `beamivalice/sushi#280`.
 - **DeepSeek:** Base weights [`deepseek-ai/DeepSeek-V4.1-Flash-1017`](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017)
   (**MIT License**). All synthetic traces in this repo were generated strictly from stock
-  unmodified `DeepSeek-V4.1-Flash-1017` (`depth=1`, zero third-party adapters).
+  unmodified `DeepSeek-V4.1-Flash-1017` (`depth=1`, zero third-party adapters) on `spark-ds41f`
+  rings with the **CED 2560-token replay fix applied** (`VLLM_DS41_CED_REPLAY_WINDOW=2560`:
+  Ring One on `site-ced-2560-ring1.local.json`; Ring Two on `candidate-78` + `ced78-overlay-v2`).
 
 ## Upstream Dataset Provenance & Licenses
 
