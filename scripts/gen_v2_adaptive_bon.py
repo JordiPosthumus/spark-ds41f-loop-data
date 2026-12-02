@@ -241,7 +241,7 @@ def build_jobs(bench: set[tuple[str, ...]], used: set[str], n_lc: int, n_math: i
 
     # 2. Fresh unseen Olympiad OpenR1-Math problems
     math_pool = []
-    for p in sorted((DS / "openr1_math/data").glob("*.parquet")):
+    for p in sorted((DS / "openr1_math").rglob("*.parquet")):
         tbl = pq.read_table(p, columns=["uuid", "problem", "answer", "solution"])
         for row in tbl.to_pylist():
             mid = f"openr1_{row['uuid']}"
@@ -306,7 +306,7 @@ async def run_all(args) -> None:
     stats = {
         "done": 0, "kept": 0, "frontier_0_of_32": 0,
         "stage_k2": 0, "stage_k8": 0, "stage_k32": 0,
-        "lc_kept": 0, "lc_total": 0, "math_kept": 0, "math_total": 0,
+        "leetcode_kept": 0, "leetcode_total": 0, "math_kept": 0, "math_total": 0,
         "total_tokens": 0, "total_rollouts": 0,
     }
     t0 = time.perf_counter()
@@ -428,7 +428,7 @@ async def run_all(args) -> None:
                     stats_file.write_text(json.dumps(stats, indent=2))
                     print(
                         f"[v2-bon] {stats['done']}/{len(jobs)} kept={stats['kept']} "
-                        f"(lc={stats['lc_kept']}/{stats['lc_total']} math={stats['math_kept']}/{stats['math_total']}) "
+                        f"(lc={stats['leetcode_kept']}/{stats['leetcode_total']} math={stats['math_kept']}/{stats['math_total']}) "
                         f"stages=(k2:{stats['stage_k2']} k8:{stats['stage_k8']} k32:{stats['stage_k32']}) "
                         f"frontier_0_32={stats['frontier_0_of_32']} {tps:.1f} tok/s",
                         flush=True,
