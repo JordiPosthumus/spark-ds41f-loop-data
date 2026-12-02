@@ -32,6 +32,7 @@ def main() -> None:
         ("agent", WORK / "ring2_traces/ring2_agent_verified.jsonl"),
         ("traces", WORK / "literary_traces/literary_craft.jsonl"),
         ("traces", WORK / "comms_traces/direct_comms.jsonl"),
+        ("traces", WORK / "strict_traces/strict_constraints.jsonl"),
         ("traces", WORK / "cad_traces/cad_build123d_verified.jsonl"),
         ("ret", WORK / "ring1_traces/ring1_ret.jsonl"),
     ]

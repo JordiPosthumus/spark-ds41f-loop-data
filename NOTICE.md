@@ -38,6 +38,7 @@ ShareAlike (`CC-BY-SA`) or NonCommercial (`CC-BY-NC`) terms were explicitly excl
 | Multi-Turn Tool-Use (`run_python`) | `LeetCodeDataset` (`train`) + real sandboxed `run_python` tool loop on stock `DeepSeek-V4.1-Flash-1017` | **Apache-2.0** + **MIT** | Real tool execution + final full unit-test pass (`rc == 0`) |
 | Direct-Craft Anti-Slop Prose | Original prompts + Best-of-4 stock `DeepSeek-V4.1-Flash-1017` | **MIT** | Zero AI-slop clichés, repetition filter, lexical richness + burstiness score |
 | Direct Concise Comms & False-Premise Traps | Original prompts + Best-of-4 stock `DeepSeek-V4.1-Flash-1017` | **MIT** | Rejects filler preambles/recaps & clichés, verifies false-premise detection, ranks signal density |
+| Strict JSON & Multi-Constraint Following | Original schema/constraint specs + Best-of-4 stock `DeepSeek-V4.1-Flash-1017` | **MIT** | Deterministic Python verification (`json.loads` exact schema/types/values, exact sentence/bullet/word/keyword/format checks) |
 | Parametric 3D CAD (`build123d`) | Original mechanical part specs + Best-of-4 stock `DeepSeek-V4.1-Flash-1017` | **MIT** | Real OpenCASCADE (`build123d`) execution: valid single solid, exact bbox & closed-form volume |
 | Retention (KL-only anchor) | [`HuggingFaceH4/ultrachat_200k`](https://huggingface.co/datasets/HuggingFaceH4/ultrachat_200k) (`train_sft`) + stock `DeepSeek-V4.1-Flash-1017` | **MIT** | On-policy stock Direct completion |
 
