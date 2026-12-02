@@ -27,7 +27,7 @@ import httpx
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS_DIR))
-from gen_v2_adaptive_bon import extract_python_code, verify_leetcode, verify_math  # noqa: E402
+from gen_v2_adaptive_bon import extract_python_code, is_clean_gradeable_math, verify_leetcode, verify_math  # noqa: E402
 
 WORK = Path("/Users/jordiposthumus/SparkSetup/dsv41-loop-train")
 DEFAULT_DIR = WORK / "v2_traces"
@@ -48,19 +48,26 @@ async def run_long_horizon(args: argparse.Namespace) -> None:
     # Deduplicate by id
     seen: set[str] = set()
     jobs: list[dict] = []
+    skipped_messy = 0
     for r in raw_jobs:
         rid = str(r["id"])
         if rid in seen or rid in attempted:
             continue
+        if r.get("kind") == "math" and not is_clean_gradeable_math(str(r.get("answer") or "")):
+            skipped_messy += 1
+            continue
         seen.add(rid)
         jobs.append(r)
+    # Prioritize 100% unit-tested LeetCode Hard/Med FIRST, then clean integer/algebraic Olympiad Math
+    jobs.sort(key=lambda r: (0 if r.get("kind") == "leetcode" else 1, 0 if r.get("difficulty") == "Hard" else 1))
+    print(f"[v2-lh32k] filtered {len(jobs)} clean gradeable frontier jobs (skipped {skipped_messy} messy multi-part math)", flush=True)
 
     if args.limit > 0:
         jobs = jobs[: args.limit]
 
     urls = [u.strip().rstrip("/") for u in args.base_urls.split(",") if u.strip()]
     limits = httpx.Limits(max_connections=args.concurrency_per_ring * 4 + 4, max_keepalive_connections=args.concurrency_per_ring * 4)
-    clients = [httpx.AsyncClient(base_url=u, timeout=httpx.Timeout(480.0), limits=limits) for u in urls]
+    clients = [httpx.AsyncClient(base_url=u, timeout=httpx.Timeout(1200.0), limits=limits) for u in urls]
     sems = [asyncio.Semaphore(args.concurrency_per_ring) for _ in urls]
     job_sem = asyncio.Semaphore(len(urls) * max(1, args.concurrency_per_ring))
     lock = asyncio.Lock()
@@ -170,7 +177,7 @@ def main() -> None:
     ap.add_argument("--dir", default=str(DEFAULT_DIR))
     ap.add_argument("--base-urls", default="http://192.168.100.215:8000,http://192.168.100.245:8000")
     ap.add_argument("--model", default="deepseek-v4.1-flash")
-    ap.add_argument("--max-tokens", type=int, default=12288)
+    ap.add_argument("--max-tokens", type=int, default=32768)
     ap.add_argument("--k", type=int, default=4)
     ap.add_argument("--concurrency-per-ring", type=int, default=2)
     ap.add_argument("--limit", type=int, default=0)

@@ -108,11 +108,49 @@ def verify_leetcode(code: str, test_code: str, entry_point: str, timeout_s: floa
     if not code or not test_code:
         return False, 999.0
     preamble = (
-        "from typing import List, Dict, Set, Tuple, Optional, Any\n"
-        "from collections import defaultdict, deque, Counter, OrderedDict\n"
-        "import heapq, bisect, math, itertools, functools, operator, re, string, sys\n"
-        "from functools import lru_cache, cache\n"
+        "import random, functools, collections, string, math, datetime, heapq, bisect, itertools, operator, re, sys\n"
+        "from typing import *\n"
+        "from functools import *\n"
+        "from collections import *\n"
+        "from itertools import *\n"
+        "from heapq import *\n"
+        "from bisect import *\n"
+        "from string import *\n"
+        "from operator import *\n"
+        "from math import *\n"
         "sys.setrecursionlimit(20000)\n"
+        "inf = float('inf')\n"
+        "class ListNode:\n"
+        "    def __init__(self, val=0, next=None):\n"
+        "        self.val = val; self.next = next\n"
+        "def list_node(values):\n"
+        "    if not values: return None\n"
+        "    head = ListNode(values[0]); p = head\n"
+        "    for v in values[1:]: p.next = ListNode(v); p = p.next\n"
+        "    return head\n"
+        "def is_same_list(p1, p2):\n"
+        "    if p1 is None and p2 is None: return True\n"
+        "    if not p1 or not p2: return False\n"
+        "    return p1.val == p2.val and is_same_list(p1.next, p2.next)\n"
+        "class TreeNode:\n"
+        "    def __init__(self, val=0, left=None, right=None):\n"
+        "        self.val = val; self.left = left; self.right = right\n"
+        "def tree_node(values):\n"
+        "    if not values: return None\n"
+        "    root = TreeNode(values[0]); i = 1; q = deque([root])\n"
+        "    while q:\n"
+        "        node = q.popleft()\n"
+        "        if i < len(values) and values[i] is not None:\n"
+        "            node.left = TreeNode(values[i]); q.append(node.left)\n"
+        "        i += 1\n"
+        "        if i < len(values) and values[i] is not None:\n"
+        "            node.right = TreeNode(values[i]); q.append(node.right)\n"
+        "        i += 1\n"
+        "    return root\n"
+        "def is_same_tree(p, q):\n"
+        "    if not p and not q: return True\n"
+        "    if not p or not q or p.val != q.val: return False\n"
+        "    return is_same_tree(p.left, q.left) and is_same_tree(p.right, q.right)\n"
     )
     script = f"{preamble}\n{code}\n\n{test_code}\n\ncheck({entry_point})\n"
     t0 = time.perf_counter()
@@ -159,8 +197,57 @@ def norm_math_ans(s: str | None) -> str:
     for pat in (r"\\left", r"\\right", r"\\,", r"\\!", r"\\ ", r"\$", r"\\text\{([^}]*)\}"):
         s = re.sub(pat, r"\1" if "text" in pat else "", s)
     s = s.replace("\\dfrac", "\\frac").replace("\\tfrac", "\\frac")
+    s = re.sub(r"\^{\s*\\circ\s*}|\\circ", "", s)
     s = re.sub(r"\s+", "", s).rstrip(".")
     return s
+
+
+def _latex_to_sympy(s: str):
+    """Best-effort converter from normalized LaTeX scalar/algebraic answer to SymPy expr."""
+    import sympy as sp
+    from sympy.parsing.sympy_parser import (
+        implicit_multiplication_application,
+        parse_expr,
+        standard_transformations,
+    )
+
+    t = norm_math_ans(s)
+    if not t or len(t) > 96:
+        return None
+    # Strip trailing % or degree markers already removed; convert mixed fraction e.g. 252\frac{1}{3} -> (252+\frac{1}{3})
+    t = re.sub(r"(^|[+\-(])(\d+)\\frac\{", r"\1(\2+\\frac{", t)
+    # Iteratively replace innermost \frac{A}{B} -> ((A)/(B)) and \sqrt{A} -> sqrt(A)
+    for _ in range(8):
+        nt = re.sub(r"\\frac\{([^{}]+)\}\{([^{}]+)\}", r"((\1)/(\2))", t)
+        nt = re.sub(r"\\sqrt\[(\d+)\]\{([^{}]+)\}", r"((\2)**(1/(\1)))", nt)
+        nt = re.sub(r"\\sqrt\{([^{}]+)\}", r"sqrt(\1)", nt)
+        if nt == t:
+            break
+        t = nt
+    # Balance any unclosed mixed-fraction paren if added
+    if t.count("(") > t.count(")"):
+        t += ")" * (t.count("(") - t.count(")"))
+    t = t.replace("\\pi", "pi").replace("\\cdot", "*").replace("\\times", "*")
+    t = t.replace("{", "(").replace("}", ")").replace("^", "**")
+    if "\\" in t:
+        return None
+    try:
+        trans = standard_transformations + (implicit_multiplication_application,)
+        return parse_expr(t, local_dict={"pi": sp.pi, "e": sp.E, "sqrt": sp.sqrt, "log": sp.log, "ln": sp.log}, transformations=trans)
+    except Exception:
+        return None
+
+
+def is_clean_gradeable_math(ans: str) -> bool:
+    """True iff `ans` is a single unambiguous numeric or algebraic expression (no multi-part/inequality traps)."""
+    if not ans or len(ans) > 64:
+        return False
+    low = ans.lower()
+    if any(tok in low for tok in ("<", ">", ";", "=", "\\text", " or ", " and ", "\\cup", "\\in", "\\le", "\\ge")):
+        return False
+    if "," in ans and not re.fullmatch(r"\s*-?\d{1,3}(,\d{3})+\s*", ans):
+        return False
+    return _latex_to_sympy(ans) is not None
 
 
 def verify_math(content: str, truth: str) -> bool:
@@ -173,7 +260,21 @@ def verify_math(content: str, truth: str) -> bool:
     try:
         return abs(float(pred) - float(gold)) < 1e-6
     except Exception:
+        pass
+    try:
+        import sympy as sp
+        ep = _latex_to_sympy(pred)
+        eg = _latex_to_sympy(gold)
+        if ep is None or eg is None:
+            return False
+        diff = sp.simplify(ep - eg)
+        if diff == 0:
+            return True
+        if not diff.free_symbols:
+            return abs(complex(diff.evalf())) < 1e-6
+    except Exception:
         return False
+    return False
 
 
 def score_candidate(cand: dict, difficulty: str) -> float:
@@ -251,6 +352,8 @@ def build_jobs(bench: set[tuple[str, ...]], used: set[str], n_lc: int, n_math: i
             ans = (row.get("answer") or "").strip()
             sol = (row.get("solution") or "").strip()
             if not prob or not ans or len(prob) > 2200 or len(sol) > 3500:
+                continue
+            if not is_clean_gradeable_math(ans):
                 continue
             if is_contaminated(prob, bench):
                 continue

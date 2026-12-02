@@ -356,7 +356,7 @@ def main() -> None:
     ap.add_argument("--max-ring1-hard", type=int, default=200)
     ap.add_argument("--max-luvette", type=int, default=350, help="Verified luvette rows added via loop_data_build")
     ap.add_argument("--max-ret", type=int, default=300)
-    ap.add_argument("--max-tokens", type=int, default=12288)
+    ap.add_argument("--max-tokens", type=int, default=32768)
     args = ap.parse_args()
 
     res = curate(args)
