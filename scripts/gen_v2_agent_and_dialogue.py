@@ -32,12 +32,26 @@ WORK = Path("/Users/jordiposthumus/SparkSetup/dsv41-loop-train")
 DS = WORK / "datasets"
 
 TOOL_SYSTEM = (
-    "You are a concise, sharp coding assistant with access to a `run_python` tool. "
-    "Use `run_python` to test edge cases or verify your solution before giving your final answer. "
-    "To call the tool, emit a single block:\n"
-    "<run_python>\n# python code to run\n</run_python>\n"
-    "Once verified, return ONLY your final complete Python 3 solution in a ```python``` block."
+    "You are a disciplined, concise software engineer. Use the `run_python` tool to test your "
+    "implementation on tricky edge cases before giving your final verified Python 3 solution in one ```python``` block."
 )
+
+RUN_PY_TOOL = [
+    {
+        "type": "function",
+        "function": {
+            "name": "run_python",
+            "description": "Execute a Python 3 snippet and return stdout/stderr to verify logic or test edge cases.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "code": {"type": "string", "description": "Python 3 source code to run."}
+                },
+                "required": ["code"],
+            },
+        },
+    }
+]
 
 PBP_ASSISTANT_SYS = (
     "You are a sharp, collaborative senior engineer having a natural back-and-forth conversation. "
@@ -227,14 +241,14 @@ async def run_all(args) -> None:
     rr = 0
     rr_lock = asyncio.Lock()
 
-    async def call_llm(messages: list[dict], *, max_tokens: int, temp: float, think: bool, effort: str = "high") -> dict | None:
+    async def call_llm(messages: list[dict], *, max_tokens: int, temp: float, think: bool, effort: str = "high", tools: list[dict] | None = None) -> dict | None:
         nonlocal rr
         async with rr_lock:
             best = max(range(len(sems)), key=lambda i: (sems[i]._value, -((i - rr) % len(sems))))
             rr = (best + 1) % len(sems)
             client, sem = clients[best], sems[best]
         async with sem:
-            body = {
+            body: dict = {
                 "model": args.model,
                 "messages": messages,
                 "max_tokens": max_tokens,
@@ -244,6 +258,8 @@ async def run_all(args) -> None:
                     {"enable_thinking": True, "reasoning_effort": effort} if think else {"enable_thinking": False}
                 ),
             }
+            if tools:
+                body["tools"] = tools
             try:
                 resp = await client.post("/v1/chat/completions", json=body)
                 resp.raise_for_status()
@@ -251,12 +267,13 @@ async def run_all(args) -> None:
             except Exception:
                 return None
         ch = d["choices"][0]
-        if ch.get("finish_reason") != "stop":
+        if ch.get("finish_reason") not in ("stop", "tool_calls"):
             return None
         msg = ch["message"]
         return {
             "content": (msg.get("content") or "").strip(),
             "reasoning": (msg.get("reasoning_content") or msg.get("reasoning") or "").strip(),
+            "tool_calls": msg.get("tool_calls") or [],
         }
 
     # --- PART 1: 60 Gentle 3-Turn Point-by-Point Conversational Dialogues ---
@@ -367,43 +384,61 @@ async def run_all(args) -> None:
                 f"Use `run_python` to test edge cases before returning your final ```python``` solution."
             )
             msgs: list[dict] = [{"role": "system", "content": TOOL_SYSTEM}, {"role": "user", "content": prompt}]
-            saved_msgs: list[dict] = [{"role": "user", "content": prompt}]
             used_tool = False
             passed = False
 
             for step in range(4):
-                res = await call_llm(msgs, max_tokens=3072, temp=0.65, think=True, effort="high")
-                if not res or not res["content"]:
+                res = await call_llm(msgs, max_tokens=3072, temp=0.6, think=True, effort="high", tools=RUN_PY_TOOL)
+                if not res:
                     break
-                content, reasoning = res["content"], res["reasoning"]
+                content, reasoning, tool_calls = res["content"], res["reasoning"], res["tool_calls"]
                 asst_m: dict = {"role": "assistant", "content": content}
                 if reasoning:
                     asst_m["reasoning_content"] = reasoning
-                msgs.append({"role": "assistant", "content": content})
-                saved_msgs.append(asst_m)
 
-                m_tool = re.search(r"<run_python>\s*(.*?)\s*</run_python>", content, flags=re.DOTALL)
-                if m_tool and step < 3:
-                    used_tool = True
-                    out = await asyncio.to_thread(run_python_snippet, m_tool.group(1))
-                    obs = f"<tool_output>\n{out}\n</tool_output>"
-                    msgs.append({"role": "user", "content": obs})
-                    saved_msgs.append({"role": "user", "content": obs})
+                if tool_calls and step < 3:
+                    norm_calls = []
+                    bad = False
+                    for tc in tool_calls:
+                        fn = tc.get("function") or {}
+                        try:
+                            parsed = json.loads(fn.get("arguments") or "{}")
+                            if not isinstance(parsed, dict):
+                                bad = True
+                                break
+                        except Exception:
+                            bad = True
+                            break
+                        norm_calls.append({
+                            "id": tc.get("id") or f"call_{step}",
+                            "type": "function",
+                            "function": {"name": fn.get("name", "run_python"), "arguments": json.dumps(parsed)},
+                        })
+                    if bad or not norm_calls:
+                        break
+                    asst_m["tool_calls"] = norm_calls
+                    msgs.append(asst_m)
+                    for tc in norm_calls:
+                        used_tool = True
+                        code_arg = json.loads(tc["function"]["arguments"]).get("code", "")
+                        out = await asyncio.to_thread(run_python_snippet, str(code_arg))
+                        msgs.append({
+                            "role": "tool",
+                            "tool_call_id": tc["id"],
+                            "name": tc["function"]["name"],
+                            "content": out,
+                        })
                     continue
 
+                if not content:
+                    break
+                msgs.append(asst_m)
                 code = extract_python_code(content)
                 if code:
                     ok = await asyncio.to_thread(verify_leetcode, code, r["test"], r["entry_point"])
                     if ok:
                         passed = True
                         break
-                    elif step < 3:
-                        # Realistic failed-test feedback turn so the agent learns self-correction!
-                        obs = "<tool_output>\nYour solution failed hidden unit tests. Debug with `run_python` and fix edge cases.\n</tool_output>"
-                        msgs.append({"role": "user", "content": obs})
-                        saved_msgs.append({"role": "user", "content": obs})
-                        used_tool = True
-                        continue
                 break
 
             async with wlock:
@@ -417,8 +452,9 @@ async def run_all(args) -> None:
                         "source": f"v2_agent_leetcode_{r.get('difficulty','med').lower()}",
                         "license": "Apache-2.0 + MIT",
                         "difficulty": r.get("difficulty"),
+                        "tools": RUN_PY_TOOL,
                         "effort": 75,
-                        "messages": [{"role": "system", "content": TOOL_SYSTEM}, *saved_msgs],
+                        "messages": msgs,
                     }
                     with out_agent.open("a") as fo:
                         fo.write(json.dumps(rec, ensure_ascii=False) + "\n")
