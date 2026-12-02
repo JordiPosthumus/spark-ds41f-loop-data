@@ -125,8 +125,14 @@ def normalize_trace_row(r: dict, default_source: str, force_direct: bool = False
         eff = r.get("effort")
         if force_direct or not has_rc:
             eff = None
-        elif eff is None:
-            eff = 50
+        else:
+            rc_chars = sum(len(str(m.get("reasoning_content") or "")) for m in msgs if m["role"] == "assistant")
+            eff = int(eff) if eff is not None else 50
+            # Never tag short reasoning traces as high/max effort (prevents early-stopping at high/max)
+            if eff >= 100 and rc_chars < 6000:
+                eff = 75 if rc_chars >= 2400 else 50
+            elif eff >= 75 and rc_chars < 2400:
+                eff = 50
         return {
             "id": str(r.get("id") or norm_prompt_key(first_user_text(r))),
             "source": str(r.get("source") or default_source),
