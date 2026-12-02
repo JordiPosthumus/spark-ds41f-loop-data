@@ -1,0 +1,18 @@
+{
+  "attempted": 1260,
+  "completion_tokens": 1001453,
+  "gsm8k_att": 196,
+  "kept": 931,
+  "gsm8k_kept": 183,
+  "leetcode_att": 440,
+  "leetcode_kept": 336,
+  "openr1_math_att": 319,
+  "openr1_math_kept": 157,
+  "rejected": 329,
+  "ultrachat_ret_att": 305,
+  "ultrachat_ret_kept": 255,
+  "truncated": 89,
+  "http_err": 38,
+  "elapsed_s": 5869.2,
+  "agg_tok_s": 170.6
+}

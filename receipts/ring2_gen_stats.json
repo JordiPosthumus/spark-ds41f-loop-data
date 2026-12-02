@@ -1,0 +1,16 @@
+{
+  "problems_done": 220,
+  "agent_lc_att": 80,
+  "kept": 146,
+  "agent_lc_kept": 46,
+  "samples_total": 518,
+  "completion_tokens": 605455,
+  "syntrace_att": 42,
+  "syntrace_kept": 42,
+  "bon_leetcode_kept": 28,
+  "bon_leetcode_att": 48,
+  "bon_math_kept": 30,
+  "bon_math_att": 50,
+  "elapsed_s": 4919.2,
+  "agg_tok_s": 123.1
+}
