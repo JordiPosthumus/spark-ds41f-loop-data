@@ -55,24 +55,35 @@ def run_offline_omega_sweep(args: argparse.Namespace) -> None:
     if not ckpt.is_dir():
         raise SystemExit(f"Checkpoint not found: {ckpt}")
 
-    val_items = WORK / "runs/v2_super_coda2/omega_sweep_items.jsonl"
+    val_items = WORK / "runs/v2_super_coda2/omega_sweep_val48_items.jsonl"
     if not val_items.is_file():
         rows_path = WORK / "loopdata_v2/rows.clean.jsonl"
         all_rows = [json.loads(ln) for ln in rows_path.read_text().splitlines() if ln.strip()]
-        held_out = all_rows[-48:]
+        # Exact held-out 48 supervised validation rows (matches loop_sft_train.py: val = sup[:val_rows])
+        sup_rows = [r for r in all_rows if r.get("kind", "sup") == "sup"]
+        held_out = sup_rows[:48]
         with val_items.open("w", encoding="utf-8") as f:
             for r in held_out:
-                item = {
-                    "id": r["id"],
-                    "kind": "nll_mask",
-                    "row_id": r["id"],
-                    "key": r.get("key", r["id"]),
-                    "input_ids": r["input_ids"],
-                    "loss_mask": r["loss_mask"],
-                    "segments": r.get("segments", []),
-                }
+                if "loss_mask" in r and "segments" in r:
+                    item = {
+                        "id": r["id"],
+                        "task": r.get("source") or "val48",
+                        "kind": "nll_mask",
+                        "input_ids": r["input_ids"],
+                        "loss_start": int(r["loss_start"]),
+                        "loss_mask": r["loss_mask"],
+                        "segments": r["segments"],
+                    }
+                else:
+                    item = {
+                        "id": r["id"],
+                        "task": r.get("source") or "val48",
+                        "kind": "nll",
+                        "input_ids": r["input_ids"],
+                        "loss_start": int(r["loss_start"]),
+                    }
                 f.write(json.dumps(item) + "\n")
-        print(f"[offline] Wrote {len(held_out)} held-out items -> {val_items}", flush=True)
+        print(f"[offline] Wrote {len(held_out)} exact held-out val rows -> {val_items}", flush=True)
 
     depths = [int(x) for x in args.depths.split(",")]
     omegas = [float(x) for x in args.omegas.split(",")]
@@ -88,11 +99,17 @@ def run_offline_omega_sweep(args: argparse.Namespace) -> None:
         "--entries", str(WORK / "entries_v1"),
         "--items", str(val_items),
         "--out", str(out_dir),
+        "--fast",
+        "--fast-cache-gb", "32",
+        "--batch-tokens", "12288",
+        "--control", "T2_w0.0",
         "--arm", "base=base",
+        "--arm", f"T1_adapter=loop:{ckpt}@1",
     ]
     for d in depths:
         cmd += ["--arm", f"T{d}_w0.0=loop:{ckpt}@{d}"]
         cmd += ["--arm", f"T{d}_gates0=loop0:{ckpt}@{d}"]
+        cmd += ["--arm", f"T{d}_anc=loopanc:{ckpt}@{d}"]
         for om in omegas:
             if om <= 0.0:
                 continue
