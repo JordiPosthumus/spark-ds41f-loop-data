@@ -1,0 +1,57 @@
+{
+  "host": "Jordis-Mac-Studio-2 (arm64)",
+  "arms": {
+    "v2_600_T2_w020": {
+      "run_total": {
+        "done": "33/33",
+        "strict": 25,
+        "lenient": 25,
+        "caps": 7,
+        "mean_tokens": 18058,
+        "mean_req_wall_s": 569,
+        "req_tok_per_s": 31.8,
+        "batch_tok_per_s": 120.4
+      },
+      "all33": {
+        "done": "33/33",
+        "strict": 25,
+        "lenient": 25,
+        "caps": 7,
+        "mean_tokens": 18058,
+        "mean_req_wall_s": 569,
+        "req_tok_per_s": 31.8,
+        "batch_tok_per_s": 120.4
+      },
+      "smoke4": {
+        "done": "4/4",
+        "strict": 3,
+        "lenient": 3,
+        "caps": 1,
+        "mean_tokens": 26352,
+        "mean_req_wall_s": 819,
+        "req_tok_per_s": 32.2,
+        "batch_tok_per_s": null
+      },
+      "lcb20": {
+        "done": "20/20",
+        "strict": 16,
+        "lenient": 16,
+        "caps": 4,
+        "mean_tokens": 13198,
+        "mean_req_wall_s": 438,
+        "req_tok_per_s": 30.2,
+        "batch_tok_per_s": null
+      },
+      "r13": {
+        "done": "13/13",
+        "strict": 8,
+        "lenient": 8,
+        "caps": 4,
+        "mean_tokens": 26234,
+        "mean_req_wall_s": 804,
+        "req_tok_per_s": 32.6,
+        "batch_tok_per_s": null
+      }
+    }
+  }
+}
