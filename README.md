@@ -37,10 +37,35 @@ on [`christopherowen/spark-ds41f`](https://github.com/christopherowen/spark-ds41
    - **On-policy retention anchors** (`luvette` CC-BY-4.0 + stock `UltraChat` MIT Direct)
    - **Full 13-gram decontamination** against LiveCodeBench v1–v6, HumanEval+, and MBPP+ (`receipts/`).
 
-## Status
+## Published Runs & Exact Reproduction
 
-- **Data generation (2× DGX Spark rings on stock MIT `DeepSeek-V4.1-Flash-1017`):** Actively running now — compressed verified `.jsonl.gz` splits + SHA-256 `decontam.json` receipts will be pushed here as soon as generation and post-build decontamination finish.
-- **5-target fused-friendly loop adapter (`wq_a, wkv, wq_b, wo_b, shexp_w2`, `r=32`, lossless `MXFP4/MXFP8`):** Training immediately after on Apple M3 Ultra 512 GB via Jason Titus's MIT [`mlx-stq-trainer`](https://github.com/jasontitus/mlx-stq-trainer).
+### 1. `v1b-coda2@300` (Published MIT · `Loop=2/3`, `L38–39` Frozen)
+- **Hugging Face (MIT):** [`JordiHugging/spark-ds41f-loop-adapter`](https://huggingface.co/JordiHugging/spark-ds41f-loop-adapter) (`checkpoints/v1b-coda2-step000300`)
+- **Data & receipts:** `data/*.jsonl.gz` + `receipts/` (`rows.clean.decontam.json`, `0` benchmark hits).
+
+### 2. `v2_super_coda2` (`1,690` Audited Rows · 4-Pass Trained · `L38–39` Frozen · `600` Steps)
+- **Data splits (`data/v2/`):**
+  - `v2_traces.jsonl.gz` (`858` verified rows: Adaptive Best-of-32 LeetCode/OpenR1-Math, Direct Stateful Execution Tracing, `≥3×` TLE→AC optimization, Multi-Function Bug Repair, ASan-verified C11, Python-verified Quant/Prob, and concise anti-slop calibration)
+  - `v2_agents.jsonl.gz` (`182` verified multi-turn `run_python` DSML tool-use trajectories)
+  - `v2_ret.jsonl.gz` (`300` on-policy stock retention anchors; paired with `350` `luvette` CC-BY-4.0 rows in `build_loopdata_v2.py`)
+- **Decontamination receipt (`receipts/v2/`):**
+  - `rows.clean.decontam.json` — **`1,690 / 1,690` kept, `0` dropped (`pass: true`)** at 13-gram against `1,597` HumanEval+ / LiveCodeBench v1–v6 / MBPP+ items (`rows_sha256: 90c9c6a8bae10ef7846eba87e242c8391caaa017678dc3259c99e5d7aa130c5f`).
+- **Exact `mlx-stq-trainer` command (Apple M3 Ultra 512 GB, lossless official `MXFP4/MXFP8`, [`jasontitus/mlx-stq-trainer#3`](https://github.com/jasontitus/mlx-stq-trainer/pull/3)):**
+  ```bash
+  EXL3_KEEP_ATTN_SIDE=1 python tools/loop_sft_train.py \
+    --pack model --entries entries_v1 --rows loopdata_v2/rows.clean.jsonl \
+    --out runs/v2_super_coda2 --core 24-35 --coda-lora-layers 2 \
+    --max-train-passes 4 --t2-prob 0.55 --ret-frac 0.25 --steps 600 \
+    --rows-per-step 4 --rows-per-pass 4 --pass-tokens 12288 \
+    --lr 1e-4 --gate-lr-mult 20.0 --lora-lr 3e-5 --wd 0.01 \
+    --lam-kl 0.2 --kl-window 256 --kl-topk 128 \
+    --lam-stop 0.1 --stop-ce-mask-below 250 --stop-id 128822 \
+    --lora-rank 32 --entry-rank 64 --scale 2.0 \
+    --targets wq_a,wkv,wq_b,wo_b,w2 --indep-cursors --seed 0 \
+    --ckpt-every 100 --val-rows 48 --val-every 100 \
+    --probe-val-every 25 --probe-val-rows 12
+  ```
+- **Training status:** Wrapping up Steps `550 → 600`; full exported checkpoint (`sushi-dsv41-loop-v1`, SHA-256 verified) + complete `log.jsonl` will be published to Hugging Face & GitHub Releases right after Step 600 finishes!
 
 ## Grid Search Studio (`Depth × Omega × Effort × Temp`) & `v3` Procedural MIT Generators
 

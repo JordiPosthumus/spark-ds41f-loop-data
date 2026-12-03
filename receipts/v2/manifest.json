@@ -1,0 +1,58 @@
+{
+ "by_source": {
+  "traces:v2_traces.jsonl": 858,
+  "agent:v2_agents.jsonl": 182,
+  "ret:v2_ret.jsonl": 300,
+  "luvette:sft-all.jsonl": 350
+ },
+ "dropped_long": 0,
+ "dropped_unverified": 0,
+ "dropped_excluded": 0,
+ "dropped_conversation": {},
+ "skipped_not_train": 0,
+ "conversation": {
+  "rows": 1340,
+  "turns_total": 1617,
+  "turns_kept": 1617,
+  "turns_dropped": 0,
+  "turns_supervised": 1617,
+  "truncated_rows": 0,
+  "supervised_tokens": 1419439,
+  "tokens": 1809017,
+  "tokens_before_truncation": 1809017,
+  "supervised_frac": 0.7846
+ },
+ "rows": 1690,
+ "entries": 1690,
+ "sup": 1390,
+ "ret": 300,
+ "think": 785,
+ "tokens": {
+  "median": 795,
+  "p90": 2462,
+  "max": 19966,
+  "total": 1889718
+ },
+ "supervised_tokens": 1214195,
+ "supervised_frac": 0.6425,
+ "entry_bytes_per_token": 40960,
+ "est_entry_gb": 77.4,
+ "rows_sha256": "90c9c6a8bae10ef7846eba87e242c8391caaa017678dc3259c99e5d7aa130c5f",
+ "tokenizer_sha256": "c90dfa01249db1be4245780a052ede752e1361c612ac6d08e2bdada7d599476b",
+ "args": {
+  "tokenizer": "/Users/jordiposthumus/SparkSetup/dsv41-loop-train/model",
+  "source": [
+   "traces:/Users/jordiposthumus/SparkSetup/dsv41-loop-train/loopdata_v2_staging/v2_traces.jsonl",
+   "agent:/Users/jordiposthumus/SparkSetup/dsv41-loop-train/loopdata_v2_staging/v2_agents.jsonl",
+   "ret:/Users/jordiposthumus/SparkSetup/dsv41-loop-train/loopdata_v2_staging/v2_ret.jsonl",
+   "luvette:/Users/jordiposthumus/SparkSetup/dsv41-loop-train/datasets/luvette/data/sft-all.jsonl:350"
+  ],
+  "out": "/Users/jordiposthumus/SparkSetup/dsv41-loop-train/loopdata_v2",
+  "max_tokens": 32768,
+  "min_answer_tokens": 2,
+  "think_frac": 1.0,
+  "verified_ids": null,
+  "exclude": [],
+  "seed": 20261202
+ }
+}
