@@ -140,8 +140,25 @@ def _verify_lcbv6_hard(task: dict[str, Any], content: str) -> tuple[bool, str]:
         return True, f"AC ({passed}/{len(cases)} tests)"
 
 
+QUICK_LCBV6_ORDER = [
+    "lcb6_abc388_g",   # Simultaneous Kagamimochi 2 (AtCoder G, 15 hidden tests — Goldilocks ~3.7k/11k tok)
+    "lcb6_abc393_e",   # GCD of Subset (AtCoder E, 15 hidden tests — ~3.0k/11k tok)
+    "lcb6_abc391_g",   # Many LCS (AtCoder G, 15 hidden tests — ~1.6k/2.6k tok)
+    "lcb6_arc194_d",   # Reverse Brackets (ARC D, 15 hidden tests — ~8.8k/13.5k tok)
+    "lcb6_abc397_g",   # Maximize Distance (AtCoder G, 15 hidden tests)
+    "lcb6_abc397_d",   # Cubes (AtCoder D, 15 hidden tests)
+    "lcb6_arc196_a",   # Adjacent Delete (ARC A, 15 hidden tests)
+    "lcb6_abc394_f",   # Alkane (AtCoder F, 15 hidden tests)
+    "lcb6_abc395_f",   # Smooth Occlusion (AtCoder F, 15 hidden tests)
+    "lcb6_abc397_f",   # Variety Split Hard (AtCoder F, 15 hidden tests)
+    "lcb6_abc390_g",   # Permutation Concatenation (AtCoder G, 15 hidden tests)
+    "lcb6_abc398_d",   # Bonfire (AtCoder D, 15 hidden tests)
+]
+
+
 def _load_task_pool(families: list[str], per_family: int) -> list[dict[str, Any]]:
     by_fam: dict[str, list[dict[str, Any]]] = {}
+    by_id: dict[str, dict[str, Any]] = {}
 
     if HARD_BENCH_FILE.is_file():
         for ln in HARD_BENCH_FILE.read_text(encoding="utf-8").splitlines():
@@ -149,6 +166,9 @@ def _load_task_pool(families: list[str], per_family: int) -> list[dict[str, Any]
                 continue
             t = json.loads(ln)
             by_fam.setdefault(t.get("family", "other"), []).append(t)
+            by_id[t["id"]] = t
+
+    by_fam["lcbv6_quick"] = [by_id[tid] for tid in QUICK_LCBV6_ORDER if tid in by_id]
 
     code_p = V3_DIR / "out/v3_all_code_prompts.jsonl"
     if code_p.is_file():
@@ -159,11 +179,13 @@ def _load_task_pool(families: list[str], per_family: int) -> list[dict[str, Any]
             by_fam.setdefault(t.get("family", "other"), []).append(t)
 
     chosen: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
     for i in range(per_family):
         for fam in families:
             bucket = by_fam.get(fam, [])
-            if i < len(bucket):
+            if i < len(bucket) and bucket[i]["id"] not in seen_ids:
                 chosen.append(bucket[i])
+                seen_ids.add(bucket[i]["id"])
     return chosen
 
 
@@ -210,14 +232,15 @@ async def _run_sweep_async(cfg: dict[str, Any], run_record: dict[str, Any]) -> N
     model = str(cfg.get("model") or "deepseek-v4.1-flash")
     top_p = float(cfg.get("top_p", 0.95))
     max_tokens = int(cfg.get("max_tokens") or 0)
-    concurrency = max(1, min(8, int(cfg.get("concurrency", 4))))
+    timeout_s = max(30.0, float(cfg.get("timeout_s") or 300.0))
+    concurrency = max(1, min(8, int(cfg.get("concurrency", 1))))
     auto_switch = bool(cfg.get("auto_switch_ring2", False))
     depths = [int(x) for x in cfg.get("depths", [2])]
     omegas = [float(x) for x in cfg.get("omegas", [0.0])]
     efforts = [int(x) for x in cfg.get("efforts", [25, 50, 75])]
     temps = [float(x) for x in cfg.get("temps", [1.0])]
     families = list(cfg.get("families") or [])
-    per_family = max(1, int(cfg.get("per_family", 3)))
+    per_family = max(1, int(cfg.get("per_family", 1)))
 
     tasks = _load_task_pool(families, per_family)
     if not tasks:
@@ -245,17 +268,18 @@ async def _run_sweep_async(cfg: dict[str, Any], run_record: dict[str, Any]) -> N
     with LOCK:
         run_record["arm_count"] = len(server_combos)
         run_record["task_count"] = len(tasks)
+        run_record["task_labels"] = [f"{t['id']} ({t.get('title') or t['family']})" for t in tasks]
         STATE["progress_done"] = 0
         STATE["progress_total"] = total_evals
 
     _log(
         f"Starting '{run_record['tag']}': {len(server_combos)} server arms x {len(efforts)} efforts x "
-        f"{len(temps)} temps x {len(tasks)} hard tasks = {total_evals} runs "
-        f"(concurrency={concurrency}, max_tokens={'uncapped' if max_tokens <= 0 else max_tokens})"
+        f"{len(temps)} temps x {len(tasks)} task(s) = {total_evals} runs "
+        f"(concurrency={concurrency}, timeout={int(timeout_s)}s, max_tokens={'uncapped' if max_tokens <= 0 else max_tokens})"
     )
 
     sem = asyncio.Semaphore(concurrency)
-    async with httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=15.0)) as client:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(timeout_s, connect=15.0)) as client:
         for arm_idx, (depth, omega) in enumerate(server_combos):
             with LOCK:
                 if STATE["stop_requested"]:
@@ -285,14 +309,16 @@ async def _run_sweep_async(cfg: dict[str, Any], run_record: dict[str, Any]) -> N
                         "top_p": top_p,
                         "max_tokens": max_tokens,
                         "solved": 0,
+                        "errors": 0,
                         "total": len(tasks),
                         "completed": 0,
                         "accuracy": 0.0,
                         "total_sec": 0.0,
                         "median_sec": 0.0,
-                        "median_out_toks": 0,
-                        "p90_out_toks": 0,
-                        "median_think_ratio": 0.0,
+                        "median_out_toks": None,
+                        "p90_out_toks": None,
+                        "median_tok_s": None,
+                        "median_think_ratio": None,
                         "toks_per_solve": None,
                         "net_pts_per_hour": 0.0,
                         "rows": [],
@@ -323,6 +349,7 @@ async def _run_sweep_async(cfg: dict[str, Any], run_record: dict[str, Any]) -> N
                                 payload["max_tokens"] = max_tokens
 
                             ok = False
+                            is_error = False
                             vmsg = ""
                             out_toks = 0
                             think_chars = 0
@@ -342,7 +369,12 @@ async def _run_sweep_async(cfg: dict[str, Any], run_record: dict[str, Any]) -> N
                                 ans_chars = len(content)
                                 ok, vmsg = await asyncio.to_thread(_verify_task, t, content)
                             except Exception as e:
-                                vmsg = f"ERR: {str(e)[:180]}"
+                                is_error = True
+                                ename = type(e).__name__
+                                detail = str(e).strip()[:140]
+                                if isinstance(e, httpx.TimeoutException) and not detail:
+                                    detail = f"exceeded {int(timeout_s)}s timeout"
+                                vmsg = f"ERR ({ename}): {detail}" if detail else f"ERR ({ename})"
                             dt = time.time() - t0
 
                             row = {
@@ -350,11 +382,13 @@ async def _run_sweep_async(cfg: dict[str, Any], run_record: dict[str, Any]) -> N
                                 "family": t["family"],
                                 "title": t.get("title", ""),
                                 "ok": ok,
+                                "is_error": is_error,
                                 "sec": round(dt, 2),
                                 "out_toks": out_toks,
+                                "tok_s": round(out_toks / max(dt, 1e-6), 1) if (not is_error and out_toks > 0) else None,
                                 "think_chars": think_chars,
                                 "ans_chars": ans_chars,
-                                "think_ratio": round(think_chars / max(ans_chars, 1), 2),
+                                "think_ratio": round(think_chars / max(ans_chars, 1), 2) if not is_error else None,
                                 "finish_reason": finish_reason,
                                 "msg": vmsg[:200],
                             }
@@ -362,18 +396,24 @@ async def _run_sweep_async(cfg: dict[str, Any], run_record: dict[str, Any]) -> N
                                 cell_rec["rows"].append(row)
                                 cell_rec["completed"] = len(cell_rec["rows"])
                                 cell_rec["solved"] = sum(1 for r in cell_rec["rows"] if r["ok"])
+                                cell_rec["errors"] = sum(1 for r in cell_rec["rows"] if r.get("is_error"))
                                 n_done = cell_rec["completed"]
                                 cell_rec["accuracy"] = round(cell_rec["solved"] / max(n_done, 1), 4)
                                 secs = [r["sec"] for r in cell_rec["rows"]]
-                                toks = [r["out_toks"] for r in cell_rec["rows"]]
-                                ratios = [r["think_ratio"] for r in cell_rec["rows"]]
+                                valid_rows = [r for r in cell_rec["rows"] if not r.get("is_error") and r["out_toks"] > 0]
+                                valid_toks = [r["out_toks"] for r in valid_rows]
+                                valid_ratios = [r["think_ratio"] for r in valid_rows if r.get("think_ratio") is not None]
+                                valid_tps = [r["tok_s"] for r in valid_rows if r.get("tok_s") is not None]
                                 cell_rec["total_sec"] = round(sum(secs), 2)
                                 cell_rec["median_sec"] = round(statistics.median(secs), 2)
-                                cell_rec["median_out_toks"] = int(statistics.median(toks))
-                                cell_rec["p90_out_toks"] = int(_p90(toks))
-                                cell_rec["median_think_ratio"] = round(statistics.median(ratios), 2)
+                                cell_rec["median_out_toks"] = int(statistics.median(valid_toks)) if valid_toks else None
+                                cell_rec["p90_out_toks"] = int(_p90(valid_toks)) if valid_toks else None
+                                cell_rec["median_tok_s"] = round(statistics.median(valid_tps), 1) if valid_tps else None
+                                cell_rec["median_think_ratio"] = (
+                                    round(statistics.median(valid_ratios), 2) if valid_ratios else None
+                                )
                                 cell_rec["toks_per_solve"] = (
-                                    round(sum(toks) / cell_rec["solved"], 1) if cell_rec["solved"] > 0 else None
+                                    round(sum(valid_toks) / cell_rec["solved"], 1) if (cell_rec["solved"] > 0 and valid_toks) else None
                                 )
                                 # Single-stream efficiency: solved/hr (pure positive velocity) and net (solved-wrong)/hr
                                 wrong = n_done - cell_rec["solved"]
@@ -387,7 +427,7 @@ async def _run_sweep_async(cfg: dict[str, Any], run_record: dict[str, Any]) -> N
                                 _save_history()
 
                             _log(
-                                f"{cell_id} | {t['id']} -> {'PASS' if ok else 'FAIL'} "
+                                f"{cell_id} | {t['id']} -> {'PASS' if ok else ('ERR' if is_error else 'FAIL')} "
                                 f"({dt:.1f}s, {out_toks} tok, {vmsg})"
                             )
 
@@ -395,7 +435,9 @@ async def _run_sweep_async(cfg: dict[str, Any], run_record: dict[str, Any]) -> N
                     _log(
                         f"CELL DONE {cell_id}: {cell_rec['solved']}/{cell_rec['completed']} "
                         f"({cell_rec['accuracy']*100:.1f}%) | med={cell_rec['median_sec']}s / "
-                        f"{cell_rec['median_out_toks']} tok | net={cell_rec['net_pts_per_hour']} pts/hr"
+                        f"{cell_rec['median_out_toks'] if cell_rec['median_out_toks'] is not None else '—'} tok"
+                        + (f" ({cell_rec['median_tok_s']} tok/s)" if cell_rec['median_tok_s'] else "")
+                        + f" | net={cell_rec['net_pts_per_hour']} pts/hr"
                     )
 
 
@@ -543,11 +585,11 @@ HTML = r"""<!doctype html>
       <div class="row2">
         <label class="fld">
           <span class="lbl">Run Tag</span>
-          <input type="text" id="tag" value="v2_400_lcbv6_hard">
+          <input type="text" id="tag" value="v2_400_rough_grid">
         </label>
         <label class="fld">
           <span class="lbl">Concurrency</span>
-          <input type="number" id="concurrency" value="4" min="1" max="8">
+          <input type="number" id="concurrency" value="1" min="1" max="8">
         </label>
       </div>
 
@@ -582,10 +624,14 @@ HTML = r"""<!doctype html>
           <input type="number" id="top_p" value="0.95" step="0.01" min="0.1" max="1.0">
         </label>
         <label class="fld">
-          <span class="lbl">Max Tokens (0 = Uncapped)</span>
-          <input type="number" id="max_tokens" value="0" step="4096" min="0">
+          <span class="lbl">Timeout (s)</span>
+          <input type="number" id="timeout_s" value="300" step="30" min="30" max="1200">
         </label>
       </div>
+      <label class="fld">
+        <span class="lbl">Max Tokens (0 = Uncapped)</span>
+        <input type="number" id="max_tokens" value="0" step="4096" min="0">
+      </label>
     </div>
 
     <div class="card">
@@ -596,7 +642,7 @@ HTML = r"""<!doctype html>
       </label>
       <label class="fld">
         <span class="lbl">Tasks per selected set</span>
-        <input type="number" id="per_family" value="3" min="1" max="8">
+        <input type="number" id="per_family" value="1" min="1" max="12">
       </label>
       <div id="grid-est" class="hint" style="color:var(--cyan);font-weight:600;"></div>
 
@@ -661,6 +707,7 @@ HTML = r"""<!doctype html>
               <th class="num">Accuracy</th>
               <th class="num">Med Sec</th>
               <th class="num">Med Tok</th>
+              <th class="num">Tok/s</th>
               <th class="num">P90 Tok</th>
               <th class="num">Think/Ans</th>
               <th class="num">Tok / Solve</th>
@@ -699,6 +746,7 @@ const OMEGAS = [0.0, 0.15, 0.25, 0.30, 0.40];
 const EFFORTS = [25, 50, 75, 100];
 const TEMPS = [0.0, 0.6, 1.0];
 const FAMILIES = [
+  ["lcbv6_quick", "LCBv6 Hard · Quick Orientation"],
   ["lcbv6_hard_a", "LCBv6 Hard · Set A (AtCoder)"],
   ["lcbv6_hard_b", "LCBv6 Hard · Set B (AtCoder)"],
   ["lcbv6_hard_c", "LCBv6 Hard · Set C (AtCoder)"],
@@ -755,6 +803,7 @@ function syncPanelFromRun(run) {
   if (c.tag) document.getElementById("tag").value = c.tag;
   if (c.concurrency) document.getElementById("concurrency").value = c.concurrency;
   if (c.top_p !== undefined) document.getElementById("top_p").value = c.top_p;
+  if (c.timeout_s !== undefined) document.getElementById("timeout_s").value = c.timeout_s;
   if (c.max_tokens !== undefined) document.getElementById("max_tokens").value = c.max_tokens;
   if (c.per_family !== undefined) document.getElementById("per_family").value = c.per_family;
   const sw = document.getElementById("auto-switch");
@@ -819,9 +868,10 @@ async function startSweep() {
     efforts: getChecked("efforts-box", Number),
     temps: getChecked("temps-box", Number),
     top_p: Number(document.getElementById("top_p").value || 0.95),
+    timeout_s: Number(document.getElementById("timeout_s").value || 300),
     max_tokens: Number(document.getElementById("max_tokens").value || 0),
     families: getChecked("fams-box"),
-    per_family: Number(document.getElementById("per_family").value || 3),
+    per_family: Number(document.getElementById("per_family").value || 1),
   };
   if (!payload.efforts.length || !payload.temps.length || !payload.families.length || !payload.depths.length || !payload.omegas.length) {
     alert("Select at least one Depth, Omega, Effort, Temp, and Task Set!");
@@ -924,9 +974,13 @@ function render(st) {
     const c = latestRun.config || {};
     document.getElementById("sp-model").textContent = `${latestRun.tag} · Ring 2 TP3`;
     const fams = (c.families || []).join(", ");
-    document.getElementById("sp-suite").textContent = `${latestRun.task_count || "?"} hard tasks (${fams})`;
+    const labels = latestRun.task_labels || [];
+    const suiteText = (labels.length > 0 && labels.length <= 2)
+      ? `${labels.length} task${labels.length > 1 ? "s" : ""}: ${labels.join(", ")}`
+      : `${latestRun.task_count || "?"} hard tasks (${fams})`;
+    document.getElementById("sp-suite").textContent = suiteText;
     document.getElementById("sp-to").textContent = `T=[${(c.depths||[]).join(",")}] × ω=[${(c.omegas||[]).join(", ")}] (${latestRun.arm_count || "?"} arms)`;
-    document.getElementById("sp-et").textContent = `Effort=[${(c.efforts||[]).join(",")}] · Temp=${(c.temps||[]).join(",")} · ${c.max_tokens > 0 ? c.max_tokens + " tok" : "Uncapped"}`;
+    document.getElementById("sp-et").textContent = `Effort=[${(c.efforts||[]).join(",")}] · Temp=${(c.temps||[]).join(",")} · Timeout=${c.timeout_s || 300}s · ${c.max_tokens > 0 ? c.max_tokens + " tok" : "Uncapped"}`;
   }
 
   const runDot = document.getElementById("run-dot");
@@ -964,11 +1018,12 @@ function render(st) {
       <td><span class="badge b-t${c.depth}">T=${c.depth}</span></td>
       <td>${Number(c.omega).toFixed(2)}</td>
       <td><b>${c.effort}</b></td>
-      <td class="num"><span class="${c.accuracy >= 0.7 ? 'pass' : (c.accuracy < 0.4 ? 'fail' : '')}">${c.solved}/${c.completed} (${(c.accuracy*100).toFixed(0)}%)</span></td>
+      <td class="num"><span class="${c.accuracy >= 0.7 ? 'pass' : (c.accuracy < 0.4 ? 'fail' : '')}">${c.solved}/${c.completed} (${(c.accuracy*100).toFixed(0)}%)${c.errors > 0 ? ` · ${c.errors} err` : ""}</span></td>
       <td class="num">${c.median_sec}s</td>
-      <td class="num">${c.median_out_toks}</td>
-      <td class="num">${c.p90_out_toks}</td>
-      <td class="num">${c.median_think_ratio}x</td>
+      <td class="num">${c.median_out_toks !== null && c.median_out_toks !== undefined ? c.median_out_toks : "—"}</td>
+      <td class="num">${c.median_tok_s !== null && c.median_tok_s !== undefined ? c.median_tok_s : "—"}</td>
+      <td class="num">${c.p90_out_toks !== null && c.p90_out_toks !== undefined ? c.p90_out_toks : "—"}</td>
+      <td class="num">${c.median_think_ratio !== null && c.median_think_ratio !== undefined ? c.median_think_ratio + "x" : "—"}</td>
       <td class="num">${c.toks_per_solve ?? "—"}</td>
       <td class="num" style="color:var(--green);font-weight:700;">${c.solved_per_hour ?? "—"}</td>
       <td class="num" style="color:var(--cyan);font-weight:700;">${c.net_pts_per_hour}</td>
@@ -995,8 +1050,8 @@ function renderDetail(cell) {
       <td>${r.title || r.family}</td>
       <td class="${r.ok ? 'pass' : 'fail'}">${r.ok ? 'PASS' : 'FAIL'}</td>
       <td class="num">${r.sec}s</td>
-      <td class="num">${r.out_toks}</td>
-      <td class="num">${r.think_ratio}x</td>
+      <td class="num">${r.out_toks > 0 ? r.out_toks : "—"}</td>
+      <td class="num">${r.think_ratio !== null && r.think_ratio !== undefined ? r.think_ratio + "x" : "—"}</td>
       <td style="color:var(--muted);max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${(r.msg||'').replace(/"/g,'&quot;')}">${r.msg || ""}</td>
     </tr>
   `).join("");
@@ -1013,7 +1068,7 @@ buildChips("depths-box", DEPTHS, [1, 2, 3, 4]);
 buildChips("omegas-box", OMEGAS, [0.0, 0.15, 0.25, 0.30, 0.40]);
 buildChips("efforts-box", EFFORTS, [25, 50, 75]);
 buildChips("temps-box", TEMPS, [1.0]);
-buildChips("fams-box", FAMILIES, ["lcbv6_hard_a", "lcbv6_hard_b", "lcbv6_hard_c", "silent_multihop_12"]);
+buildChips("fams-box", FAMILIES, ["lcbv6_quick"]);
 document.getElementById("auto-switch").addEventListener("change", updateEstimate);
 document.getElementById("per_family").addEventListener("input", updateEstimate);
 updateEstimate();
