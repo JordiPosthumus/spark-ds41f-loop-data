@@ -492,6 +492,7 @@ async def solve_order_stats(
     m_target: int,
     max_rollouts: int,
     max_keep_tokens: int,
+    on_progress=None,
 ) -> tuple[str, dict[str, Any] | None]:
     """Distribution-free bottom-5% order-statistics sampler for a single hard problem."""
     if job["track"] == "native_high":
@@ -506,7 +507,7 @@ async def solve_order_stats(
 
     probe_k = 4
     batch_k = 6
-    temp_cycle = [0.65, 0.75, 0.85, 0.90, 0.95, 1.00]
+    sample_temp = 1.0  # Strictly i.i.d. draws at DeepSeek-V4.1's native temp=1.0 for exact Beta(1, m) Wilks bounds!
     probe_log: list[str] = []
 
     win_eff: int | None = None
@@ -516,9 +517,11 @@ async def solve_order_stats(
 
     # Phase A: Probe ascending rungs (4 shots/rung) to find the lowest viable effort rung
     for eff, cap_tok in rungs:
+        if on_progress:
+            on_progress(job["id"], {"kind": job["kind"], "track": job["track"], "phase": f"probe e={eff}", "effort": eff, "m": 0, "m_target": m_target, "rollouts": 0, "valid_toks": []})
         res_list = await asyncio.gather(
-            *(sample_one(client, sem, url, model, job["prompt"], eff, cap_tok, temp_cycle[j % len(temp_cycle)])
-              for j in range(probe_k))
+            *(sample_one(client, sem, url, model, job["prompt"], eff, cap_tok, sample_temp)
+              for _ in range(probe_k))
         )
         rung_pass: list[tuple[int, float, str, str, str]] = []
         for r in res_list:
@@ -556,6 +559,8 @@ async def solve_order_stats(
 
     # Phase B: Order-statistics sampling AT THE WINNING RUNG until m_valid >= m_target or max_rollouts
     while len(passing) < m_target and rollouts_at_win < max_rollouts:
+        if on_progress:
+            on_progress(job["id"], {"kind": job["kind"], "track": job["track"], "phase": f"sampling e={win_eff}", "effort": win_eff, "m": len(passing), "m_target": m_target, "rollouts": rollouts_at_win, "valid_toks": sorted(x[0] for x in passing)})
         rem_rollouts = max_rollouts - rollouts_at_win
         # Dynamic batch size: estimate pass rate so we don't massively overshoot m_target
         est_p = max(0.15, len(passing) / max(1, rollouts_at_win))
@@ -563,9 +568,8 @@ async def solve_order_stats(
         want_k = min(rem_rollouts, max(2, min(batch_k, int(round(need_passes / est_p)) + 1)))
         res_list = await asyncio.gather(
             *(sample_one(
-                client, sem, url, model, job["prompt"], win_eff, win_cap,
-                temp_cycle[(rollouts_at_win + j) % len(temp_cycle)],
-            ) for j in range(want_k))
+                client, sem, url, model, job["prompt"], win_eff, win_cap, sample_temp,
+            ) for _ in range(want_k))
         )
         rollouts_at_win += want_k
         for r in res_list:
@@ -622,6 +626,7 @@ async def solve_order_stats(
             "p10_tok": p10,
             "median_tok": med_tok,
             "iqr_tok": q75 - q25,
+            "valid_toks": toks_sorted,
             "compression_ratio": round(out_toks / max(1, med_tok), 3),
             "est_quantile": round(1.0 / (m_valid + 1), 4),
             "p_in_bottom_5pct": round(1.0 - (0.95 ** m_valid), 3),
@@ -629,6 +634,7 @@ async def solve_order_stats(
             "reasoning_chars": len(best_reasoning),
             "content_chars": len(best_content),
             "verify": vmsg,
+            "finished_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         },
     }
     return "keep", row
@@ -753,6 +759,8 @@ async def run_all(args: argparse.Namespace) -> None:
 
     sem = asyncio.Semaphore(args.concurrency)
     file_lock = asyncio.Lock()
+    status_path = out_dir / "live_status.json"
+    in_flight: dict[str, dict[str, Any]] = {}
     stats = {
         "done": 0,
         "kept": kept_existing,
@@ -765,10 +773,37 @@ async def run_all(args: argparse.Namespace) -> None:
     }
     t0 = time.time()
 
+    def write_live_status(phase: str = "generating") -> None:
+        try:
+            snap = {
+                "phase": phase,
+                "url": args.url,
+                "started_at": t0,
+                "updated_at": time.time(),
+                "target_kept": args.target_kept,
+                "thinking_ret_target": args.thinking_ret,
+                "m_target": args.m_target,
+                "max_rollouts": args.max_rollouts,
+                "max_keep_tokens": args.max_keep_tokens,
+                "concurrency": args.concurrency,
+                "in_flight": dict(in_flight),
+            }
+            tmp = status_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(snap, indent=1), encoding="utf-8")
+            tmp.replace(status_path)
+        except Exception:
+            pass
+
+    def on_progress(jid: str, info: dict[str, Any]) -> None:
+        in_flight[jid] = info
+        write_live_status("generating")
+
+    write_live_status("stock_thinking_ret")
     async with httpx.AsyncClient(timeout=httpx.Timeout(480.0, connect=15.0)) as client:
         await generate_thinking_retention(
             client, sem, args.url, args.model, args.thinking_ret, ret_path, bench, args.seed
         )
+        write_live_status("generating")
 
         q: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
         for j in todo:
@@ -786,8 +821,10 @@ async def run_all(args: argparse.Namespace) -> None:
                 status, payload = await solve_order_stats(
                     job, client, sem, args.url, args.model,
                     args.m_target, args.max_rollouts, args.max_keep_tokens,
+                    on_progress=on_progress,
                 )
                 async with file_lock:
+                    in_flight.pop(job["id"], None)
                     stats["done"] += 1
                     if status == "keep" and payload is not None:
                         if stats["kept"] < args.target_kept:
@@ -818,11 +855,13 @@ async def run_all(args: argparse.Namespace) -> None:
                         with fail_path.open("a", encoding="utf-8") as f:
                             f.write(json.dumps(payload) + "\n")
                         stats["failed"] += 1
+                    write_live_status("generating")
                 q.task_done()
 
         # Run multiple problem workers sharing the global request semaphore so both rings stay 100% saturated
         n_workers = max(4, args.concurrency // 2)
         await asyncio.gather(*(worker() for _ in range(n_workers)))
+        write_live_status("complete")
 
     print(
         f"[v3-factory] COMPLETE kept={stats['kept']}/{args.target_kept} "

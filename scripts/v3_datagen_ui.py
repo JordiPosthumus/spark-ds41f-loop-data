@@ -1,0 +1,485 @@
+#!/usr/bin/env python3
+"""v3 Order-Statistics Data-Gen Monitor UI (http://127.0.0.1:8767/).
+
+Live dark-mode dashboard inspecting `/Users/jordiposthumus/SparkSetup/dsv41-loop-train/v3_traces/`:
+  - Live progress, ETA, rolling problems/hr, Stock Thinking retention count, effort mix
+  - Overall Median vs Bottom-5% Winner compression scatter plot
+  - Currently In-Flight questions with live `m / 25` valid pass progress & live histogram
+  - Clickable per-question table with SVG empirical length histogram (`valid_toks`, Winner L_(1), Median, P10, Wilks quantile)
+
+License: MIT.
+"""
+from __future__ import annotations
+
+import json
+import os
+import statistics
+import time
+from collections import Counter
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+WORK = Path("/Users/jordiposthumus/SparkSetup/dsv41-loop-train")
+TRACE_DIR = WORK / "v3_traces"
+PORT = int(os.environ.get("V3_UI_PORT", "8767"))
+
+
+def _read_jsonl(path: Path) -> list[dict[str, Any]]:
+    if not path.is_file():
+        return []
+    out = []
+    for ln in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        if not ln.strip():
+            continue
+        try:
+            out.append(json.loads(ln))
+        except Exception:
+            pass
+    return out
+
+
+def _build_snapshot() -> dict[str, Any]:
+    status_p = TRACE_DIR / "live_status.json"
+    live = {}
+    if status_p.is_file():
+        try:
+            live = json.loads(status_p.read_text(encoding="utf-8"))
+        except Exception:
+            live = {}
+
+    kept_rows = _read_jsonl(TRACE_DIR / "v3_concise_traces.jsonl")
+    fail_rows = _read_jsonl(TRACE_DIR / "v3_concise_fails.jsonl")
+    slop_rows = _read_jsonl(TRACE_DIR / "v3_easy_slop_skipped.jsonl")
+    ret_rows = _read_jsonl(TRACE_DIR / "v3_stock_thinking_ret.jsonl")
+
+    eff_counts = Counter()
+    source_counts = Counter()
+    win_toks: list[int] = []
+    med_toks: list[int] = []
+    m_vals: list[int] = []
+    ratios: list[float] = []
+    items: list[dict[str, Any]] = []
+
+    for r in kept_rows:
+        m = r.get("meta") or {}
+        eff = r.get("effort")
+        eff_counts[str(eff)] += 1
+        source_counts[str(r.get("source", "other"))] += 1
+        wt = int(m.get("completion_tokens") or 0)
+        mt = int(m.get("median_tok") or wt)
+        mv = int(m.get("m_valid") or 1)
+        cr = float(m.get("compression_ratio") or (wt / max(1, mt)))
+        win_toks.append(wt)
+        med_toks.append(mt)
+        m_vals.append(mv)
+        ratios.append(cr)
+
+        prompt_txt = ""
+        msgs = r.get("messages") or []
+        if msgs:
+            prompt_txt = str(msgs[0].get("content") or "")[:360]
+
+        items.append({
+            "id": r["id"],
+            "source": r.get("source", ""),
+            "effort": eff,
+            "track": m.get("track", ""),
+            "probes": m.get("probes", ""),
+            "m_valid": mv,
+            "rollouts": int(m.get("rollouts_at_win") or mv),
+            "pass_rate": float(m.get("win_pass_rate") or 0.0),
+            "win_tok": wt,
+            "p10_tok": int(m.get("p10_tok") or wt),
+            "med_tok": mt,
+            "iqr_tok": int(m.get("iqr_tok") or 0),
+            "compression": cr,
+            "est_q": float(m.get("est_quantile") or (1.0 / (mv + 1))),
+            "p_bot5": float(m.get("p_in_bottom_5pct") or 0.0),
+            "valid_toks": m.get("valid_toks") or [wt],
+            "verify": m.get("verify", ""),
+            "finished_at": m.get("finished_at", ""),
+            "prompt_preview": prompt_txt,
+        })
+
+    target_kept = int(live.get("target_kept") or 500)
+    ret_target = int(live.get("thinking_ret_target") or 150)
+    started_at = float(live.get("started_at") or 0.0)
+    now = time.time()
+    elapsed_s = max(1.0, now - started_at) if started_at > 0 else 0.0
+    rate_per_hr = (len(items) / (elapsed_s / 3600.0)) if (elapsed_s > 30 and len(items) > 0) else 0.0
+    rem = max(0, target_kept - len(items))
+    eta_hr = (rem / rate_per_hr) if rate_per_hr > 0.05 else None
+
+    return {
+        "phase": live.get("phase", "idle"),
+        "url": live.get("url", "http://127.0.0.1:30000/v1"),
+        "m_target": int(live.get("m_target") or 25),
+        "max_rollouts": int(live.get("max_rollouts") or 40),
+        "max_keep_tokens": int(live.get("max_keep_tokens") or 10000),
+        "concurrency": int(live.get("concurrency") or 12),
+        "kept": len(items),
+        "target_kept": target_kept,
+        "failed": len(fail_rows),
+        "easy_slop": len(slop_rows),
+        "ret_kept": len(ret_rows),
+        "ret_target": ret_target,
+        "elapsed_min": round(elapsed_s / 60.0, 1),
+        "rate_per_hr": round(rate_per_hr, 1),
+        "eta_hr": round(eta_hr, 2) if eta_hr is not None else None,
+        "avg_win_tok": round(statistics.mean(win_toks)) if win_toks else 0,
+        "med_win_tok": round(statistics.median(win_toks)) if win_toks else 0,
+        "avg_med_tok": round(statistics.mean(med_toks)) if med_toks else 0,
+        "avg_m": round(statistics.mean(m_vals), 1) if m_vals else 0.0,
+        "avg_compression_pct": round((1.0 - statistics.mean(ratios)) * 100.0, 1) if ratios else 0.0,
+        "eff_counts": dict(eff_counts),
+        "source_counts": dict(source_counts),
+        "in_flight": live.get("in_flight") or {},
+        "items": list(reversed(items)),
+    }
+
+
+HTML = r"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>v3 Order-Statistics Data-Gen Studio</title>
+<style>
+  :root {
+    --bg: #0b0e14; --card: #121722; --card2: #171e2d; --border: #232d42;
+    --fg: #e6edf7; --muted: #8b9bb4; --accent: #58a6ff; --green: #3fb950;
+    --red: #f85149; --purple: #bc8cff; --amber: #d29922; --cyan: #39c5cf;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+         background: var(--bg); color: var(--fg); font-size: 13px; }
+  header { display: flex; justify-content: space-between; align-items: center; padding: 14px 22px;
+           border-bottom: 1px solid var(--border); background: #0e131d; }
+  header h1 { margin: 0; font-size: 17px; font-weight: 700; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px; border-radius: 999px;
+          font-size: 11px; font-weight: 700; border: 1px solid var(--border); background: var(--card); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px var(--green); animation: pulse 1.4s infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+  .wrap { max-width: 1650px; margin: 0 auto; padding: 16px 20px; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .kpi { background: var(--card); border: 1px solid var(--border); border-radius: 11px; padding: 11px 14px; }
+  .kpi .k { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 700; }
+  .kpi .v { font-size: 20px; font-weight: 800; color: #fff; margin-top: 3px; font-variant-numeric: tabular-nums; }
+  .kpi .s { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; }
+  .card h2 { margin: 0 0 10px 0; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); display: flex; justify-content: space-between; align-items: center; }
+
+  .prog-wrap { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; height: 10px; overflow: hidden; margin-top: 8px; }
+  .prog-bar { height: 100%; background: linear-gradient(90deg, var(--accent), var(--green)); width: 0%; transition: width 0.3s; }
+
+  .grid2 { display: grid; grid-template-columns: 1.15fr 1fr; gap: 14px; }
+  @media (max-width: 1150px) { .grid2 { grid-template-columns: 1fr; } }
+
+  .inflight { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 8px; }
+  .if-box { background: var(--card2); border: 1px solid var(--border); border-radius: 9px; padding: 9px 11px; cursor: pointer; }
+  .if-box:hover { border-color: var(--accent); }
+  .if-id { font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; color: #fff; font-weight: 700; }
+  .if-sub { font-size: 11px; color: var(--muted); margin-top: 3px; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th { text-align: left; color: var(--muted); font-weight: 600; padding: 7px 8px; border-bottom: 1px solid var(--border); font-size: 11px; }
+  td { padding: 7px 8px; border-bottom: 1px solid rgba(35,45,66,0.55); }
+  tr.row { cursor: pointer; }
+  tr.row:hover { background: rgba(88,166,255,0.08); }
+  tr.row.sel { background: rgba(88,166,255,0.18); }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .badge { padding: 2px 7px; border-radius: 5px; font-size: 11px; font-weight: 700; }
+  .e15 { background: rgba(57,197,207,0.2); color: #56d4dd; }
+  .e25 { background: rgba(63,185,80,0.2); color: #56d364; }
+  .e50 { background: rgba(88,166,255,0.2); color: #79c0ff; }
+  .e75 { background: rgba(188,140,255,0.2); color: #d2a8ff; }
+  svg { width: 100%; height: auto; display: block; }
+  .preview { background: #080b11; border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px;
+             font-family: ui-monospace, Menlo, monospace; font-size: 11px; color: #9fb1cc; white-space: pre-wrap; max-height: 110px; overflow-y: auto; margin-top: 8px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>v3 Platinum Order-Statistics Data-Gen Studio</h1>
+    <div style="font-size:11px;color:var(--muted);margin-top:2px;">
+      Pure Stock T=1 (Dual Ring via StarGate) &middot; Distribution-Free Bottom-5% Wilks Selection (temp=1.0, hard cap &le;10k tok)
+    </div>
+  </div>
+  <div style="display:flex;gap:10px;align-items:center;">
+    <span class="pill" id="phase-pill"><span class="dot"></span><span id="phase-txt">Loading...</span></span>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="kpis">
+    <div class="kpi"><div class="k">Certified Kept</div><div class="v" id="k-kept">0 / 500</div><div class="s" id="k-ret">Ret Think: 0 / 150</div></div>
+    <div class="kpi"><div class="k">Speed &amp; ETA</div><div class="v" id="k-eta">—</div><div class="s" id="k-rate">0.0 prob/hr · 0m elapsed</div></div>
+    <div class="kpi"><div class="k">Mean Compression</div><div class="v" style="color:var(--green);" id="k-comp">—</div><div class="s" id="k-toks">Win 0t vs Med 0t</div></div>
+    <div class="kpi"><div class="k">Avg Valid Passes (m)</div><div class="v" style="color:var(--cyan);" id="k-m">—</div><div class="s" id="k-q">Target m=25 (E[q]=3.8%)</div></div>
+    <div class="kpi"><div class="k">Effort Mix</div><div class="v" style="font-size:14px;" id="k-eff">—</div><div class="s" id="k-drop">Fail: 0 · Easy Slop: 0</div></div>
+  </div>
+
+  <div class="card">
+    <h2><span>Overall Progress</span><span id="p-pct" style="color:var(--accent);">0%</span></h2>
+    <div class="prog-wrap"><div class="prog-bar" id="p-bar"></div></div>
+  </div>
+
+  <div class="card">
+    <h2><span>Currently In-Flight Problems (Click any card to inspect its live partial histogram)</span><span id="if-cnt">0 active</span></h2>
+    <div class="inflight" id="inflight-box"></div>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <h2><span id="hist-title">Per-Problem Empirical Length Histogram</span><span id="hist-sub" style="color:var(--cyan);">Click any question below</span></h2>
+      <svg id="hist-svg" viewBox="0 0 600 245"></svg>
+      <div class="preview" id="prompt-preview">Select a question to inspect its prompt &amp; exact length distribution...</div>
+    </div>
+    <div class="card">
+      <h2><span>Compression Scatter: Median vs Bottom-5% Winner</span><span style="font-size:10px;color:var(--muted);">Below diagonal = compressed</span></h2>
+      <svg id="scat-svg" viewBox="0 0 540 245"></svg>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2><span>Completed Certified Questions (Newest First — Click row for Histogram)</span><span id="tbl-cnt">0 rows</span></h2>
+    <div style="overflow-x:auto;max-height:420px;overflow-y:auto;">
+      <table>
+        <thead>
+          <tr>
+            <th>Question ID</th>
+            <th>Source</th>
+            <th>Effort</th>
+            <th>Track</th>
+            <th class="num">Valid m / N</th>
+            <th class="num">Winner L_(1)</th>
+            <th class="num">Median</th>
+            <th class="num">IQR</th>
+            <th class="num">Compression</th>
+            <th class="num">E[q]</th>
+            <th>Probes</th>
+          </tr>
+        </thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+let selectedId = null;
+let lastData = null;
+
+function drawHistogram(item) {
+  const svg = document.getElementById("hist-svg");
+  if (!item || !item.valid_toks || !item.valid_toks.length) {
+    svg.innerHTML = `<text x="300" y="125" fill="#6e7f99" text-anchor="middle" font-size="12">Waiting for valid passing rollouts...</text>`;
+    return;
+  }
+  const vals = [...item.valid_toks].sort((a,b) => a - b);
+  const minV = vals[0], maxV = Math.max(vals[vals.length - 1], minV + 100);
+  const medV = item.med_tok || vals[Math.floor(vals.length / 2)];
+  const winV = item.win_tok || minV;
+  const W = 600, H = 245, pl = 42, pr = 20, pt = 28, pb = 38;
+  const pw = W - pl - pr, ph = H - pt - pb;
+
+  const nBins = Math.min(14, Math.max(6, Math.ceil(Math.sqrt(vals.length) * 1.6)));
+  const lo = Math.max(0, Math.floor(minV * 0.88 / 50) * 50);
+  const hi = Math.ceil(maxV * 1.06 / 50) * 50;
+  const span = Math.max(100, hi - lo);
+  const binW = span / nBins;
+  const counts = new Array(nBins).fill(0);
+  for (const v of vals) {
+    const bi = Math.min(nBins - 1, Math.max(0, Math.floor((v - lo) / binW)));
+    counts[bi]++;
+  }
+  const maxC = Math.max(1, ...counts);
+  const xOf = v => pl + ((v - lo) / span) * pw;
+  const yOf = c => pt + ph - (c / maxC) * ph;
+
+  let out = "";
+  for (let i = 0; i <= 4; i++) {
+    const yy = pt + (ph * i / 4);
+    const cv = Math.round(maxC * (4 - i) / 4);
+    out += `<line x1="${pl}" y1="${yy}" x2="${W-pr}" y2="${yy}" stroke="#1f293d" stroke-dasharray="3,3"/>`;
+    out += `<text x="${pl-6}" y="${yy+4}" fill="#8b9bb4" font-size="10" text-anchor="end">${cv}</text>`;
+  }
+  for (let b = 0; b < nBins; b++) {
+    const bx = pl + (b / nBins) * pw + 1.5;
+    const bw = (pw / nBins) - 3;
+    const by = yOf(counts[b]);
+    const bh = (pt + ph) - by;
+    const binLo = lo + b * binW, binHi = binLo + binW;
+    const isWinBin = winV >= binLo && winV <= binHi + 1;
+    const col = isWinBin ? "#3fb950" : "#58a6ff";
+    out += `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${Math.max(2, bw).toFixed(1)}" height="${bh.toFixed(1)}" rx="3" fill="${col}" fill-opacity="0.78">
+      <title>${Math.round(binLo)}–${Math.round(binHi)} tok: ${counts[b]} valid pass(es)</title></rect>`;
+  }
+  // X-axis ticks
+  for (let i = 0; i <= 4; i++) {
+    const tv = Math.round(lo + (span * i / 4));
+    const xx = xOf(tv);
+    out += `<text x="${xx}" y="${H-pb+14}" fill="#8b9bb4" font-size="10" text-anchor="middle">${tv}t</text>`;
+  }
+  // Winner & Median vertical lines
+  const wx = xOf(winV), mx = xOf(medV);
+  out += `<line x1="${mx}" y1="${pt-4}" x2="${mx}" y2="${pt+ph}" stroke="#d29922" stroke-width="2" stroke-dasharray="4,3"/>`;
+  out += `<text x="${Math.min(W-48, mx+4)}" y="${pt+9}" fill="#d29922" font-size="10.5" font-weight="700">Med ${medV}t</text>`;
+  out += `<line x1="${wx}" y1="${pt-6}" x2="${wx}" y2="${pt+ph}" stroke="#3fb950" stroke-width="2.2"/>`;
+  out += `<text x="${Math.max(pl+4, wx+4)}" y="${pt-8}" fill="#3fb950" font-size="10.5" font-weight="800">Winner ${winV}t</text>`;
+  out += `<text x="${pl+pw/2}" y="${H-4}" fill="#8b9bb4" font-size="10.5" text-anchor="middle">Valid Passing Completion Tokens (n=${vals.length} independent passes at temp=1.0)</text>`;
+  svg.innerHTML = out;
+}
+
+function drawScatter(items) {
+  const svg = document.getElementById("scat-svg");
+  if (!items.length) {
+    svg.innerHTML = `<text x="270" y="125" fill="#6e7f99" text-anchor="middle" font-size="12">Waiting for first completed question...</text>`;
+    return;
+  }
+  const W = 540, H = 245, pl = 48, pr = 18, pt = 18, pb = 36;
+  const pw = W - pl - pr, ph = H - pt - pb;
+  const maxT = Math.max(1500, ...items.map(i => Math.max(i.med_tok, i.win_tok))) * 1.08;
+  const xOf = v => pl + (v / maxT) * pw;
+  const yOf = v => pt + ph - (v / maxT) * ph;
+  const eCol = {15: "#39c5cf", 25: "#3fb950", 50: "#58a6ff", 75: "#bc8cff"};
+
+  let out = "";
+  out += `<line x1="${xOf(0)}" y1="${yOf(0)}" x2="${xOf(maxT)}" y2="${yOf(maxT)}" stroke="#334155" stroke-dasharray="4,4"/>`;
+  for (let i = 0; i <= 4; i++) {
+    const tv = Math.round(maxT * i / 4);
+    out += `<line x1="${pl}" y1="${yOf(tv)}" x2="${W-pr}" y2="${yOf(tv)}" stroke="#1b2436" stroke-dasharray="2,3"/>`;
+    out += `<text x="${pl-6}" y="${yOf(tv)+3}" fill="#8b9bb4" font-size="9.5" text-anchor="end">${tv}</text>`;
+    out += `<text x="${xOf(tv)}" y="${H-pb+14}" fill="#8b9bb4" font-size="9.5" text-anchor="middle">${tv}</text>`;
+  }
+  out += `<text x="${pl+pw/2}" y="${H-4}" fill="#8b9bb4" font-size="10" text-anchor="middle">Empirical Median Length (tok)</text>`;
+  for (const it of items) {
+    const col = eCol[it.effort] || "#58a6ff";
+    out += `<circle cx="${xOf(it.med_tok).toFixed(1)}" cy="${yOf(it.win_tok).toFixed(1)}" r="4.2" fill="${col}" fill-opacity="0.82" stroke="#0b0e14" stroke-width="0.8">
+      <title>${it.id} (e=${it.effort})&#10;Median: ${it.med_tok}t -> Winner: ${it.win_tok}t (${Math.round((1-it.compression)*100)}% cut, m=${it.m_valid})</title></circle>`;
+  }
+  svg.innerHTML = out;
+}
+
+function render(d) {
+  lastData = d;
+  document.getElementById("phase-txt").textContent = `${d.phase} · ${d.url} (c=${d.concurrency}, m=${d.m_target})`;
+  document.getElementById("k-kept").textContent = `${d.kept} / ${d.target_kept}`;
+  document.getElementById("k-ret").textContent = `Stock Thinking Ret: ${d.ret_kept} / ${d.ret_target}`;
+  document.getElementById("k-eta").textContent = d.eta_hr !== null ? `~${d.eta_hr}h left` : (d.phase === "stock_thinking_ret" ? "Retaining..." : "Estimating...");
+  document.getElementById("k-rate").textContent = `${d.rate_per_hr} prob/hr · ${d.elapsed_min}m elapsed`;
+  document.getElementById("k-comp").textContent = d.kept ? `-${d.avg_compression_pct}%` : "—";
+  document.getElementById("k-toks").textContent = `Avg Win ${d.avg_win_tok}t vs Med ${d.avg_med_tok}t`;
+  document.getElementById("k-m").textContent = d.kept ? `${d.avg_m} / ${d.m_target}` : "—";
+  const eq = d.avg_m > 0 ? (100 / (d.avg_m + 1)).toFixed(1) : "3.8";
+  document.getElementById("k-q").textContent = `Avg E[quantile] ≈ ${eq}% (cap ≤${d.max_keep_tokens}t)`;
+  const eStr = [15,25,50,75].map(e => `e${e}:${d.eff_counts[String(e)]||0}`).join(" · ");
+  document.getElementById("k-eff").textContent = eStr;
+  document.getElementById("k-drop").textContent = `Fail: ${d.failed} · Easy Slop Dropped: ${d.easy_slop}`;
+
+  const pct = Math.min(100, Math.round((d.kept / Math.max(1, d.target_kept)) * 100));
+  document.getElementById("p-pct").textContent = `${pct}% (${d.kept}/${d.target_kept})`;
+  document.getElementById("p-bar").style.width = pct + "%";
+
+  const ifEntries = Object.entries(d.in_flight || {});
+  document.getElementById("if-cnt").textContent = `${ifEntries.length} active`;
+  document.getElementById("inflight-box").innerHTML = ifEntries.length ? ifEntries.map(([id, st]) => `
+    <div class="if-box" onclick="selectItem('${id}')">
+      <div class="if-id">${id}</div>
+      <div class="if-sub">${st.phase} · m=${st.m}/${st.m_target} (rollouts=${st.rollouts}) · ${st.kind}</div>
+    </div>
+  `).join("") : `<div style="color:var(--muted);font-size:12px;">${d.phase === "stock_thinking_ret" ? "Generating 150 Stock Thinking retention rows first (~2 min)..." : "No active problems in flight."}</div>`;
+
+  document.getElementById("tbl-cnt").textContent = `${d.items.length} certified`;
+  document.getElementById("tbody").innerHTML = d.items.map(it => `
+    <tr class="row ${selectedId === it.id ? "sel" : ""}" onclick="selectItem('${it.id}')">
+      <td><code>${it.id}</code></td>
+      <td>${it.source.replace("v3_", "")}</td>
+      <td><span class="badge e${it.effort}">e=${it.effort}</span></td>
+      <td>${it.track}</td>
+      <td class="num">${it.m_valid} / ${it.rollouts}</td>
+      <td class="num" style="color:var(--green);font-weight:700;">${it.win_tok}t</td>
+      <td class="num">${it.med_tok}t</td>
+      <td class="num">${it.iqr_tok}t</td>
+      <td class="num" style="color:var(--cyan);font-weight:700;">-${Math.round((1 - it.compression) * 100)}%</td>
+      <td class="num">${(it.est_q * 100).toFixed(1)}%</td>
+      <td style="color:var(--muted);font-size:11px;">${it.probes}</td>
+    </tr>
+  `).join("");
+
+  drawScatter(d.items);
+
+  let chosen = null;
+  if (selectedId) {
+    chosen = d.items.find(x => x.id === selectedId);
+    if (!chosen && d.in_flight && d.in_flight[selectedId]) {
+      const inf = d.in_flight[selectedId];
+      chosen = {id: selectedId, effort: inf.effort, m_valid: inf.m, valid_toks: inf.valid_toks || [], win_tok: (inf.valid_toks||[])[0], prompt_preview: `Live in-flight: ${inf.phase} (m=${inf.m}/${inf.m_target}, rollouts=${inf.rollouts})`};
+    }
+  }
+  if (!chosen && d.items.length) chosen = d.items[0];
+  if (chosen) {
+    document.getElementById("hist-title").textContent = `Histogram · ${chosen.id} (e=${chosen.effort}, m=${chosen.m_valid})`;
+    document.getElementById("hist-sub").textContent = chosen.compression ? `Winner ${chosen.win_tok}t vs Med ${chosen.med_tok}t (-${Math.round((1-chosen.compression)*100)}%)` : "Live partial distribution";
+    document.getElementById("prompt-preview").textContent = chosen.prompt_preview || "";
+    drawHistogram(chosen);
+  }
+}
+
+function selectItem(id) {
+  selectedId = id;
+  if (lastData) render(lastData);
+}
+
+async function poll() {
+  try {
+    const d = await fetch("/api/state").then(r => r.json());
+    render(d);
+  } catch (e) {}
+}
+poll();
+setInterval(poll, 2500);
+</script>
+</body>
+</html>
+"""
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt: str, *args: Any) -> None:
+        return
+
+    def do_GET(self) -> None:
+        u = urlparse(self.path)
+        if u.path in ("/", "/index.html"):
+            raw = HTML.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+        if u.path == "/api/state":
+            raw = json.dumps(_build_snapshot()).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+        self.send_error(404)
+
+
+def main() -> None:
+    TRACE_DIR.mkdir(parents=True, exist_ok=True)
+    srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    print(f"[v3_datagen_ui] Listening on http://127.0.0.1:{PORT}/", flush=True)
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
