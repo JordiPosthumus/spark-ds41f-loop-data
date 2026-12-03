@@ -52,6 +52,58 @@
         "req_tok_per_s": 32.6,
         "batch_tok_per_s": null
       }
+    },
+    "v2_600_T2_w020_e50": {
+      "run_total": {
+        "done": "33/33",
+        "strict": 27,
+        "lenient": 27,
+        "caps": 3,
+        "mean_tokens": 15150,
+        "mean_req_wall_s": 471,
+        "req_tok_per_s": 32.2,
+        "batch_tok_per_s": 122.1
+      },
+      "all33": {
+        "done": "33/33",
+        "strict": 27,
+        "lenient": 27,
+        "caps": 3,
+        "mean_tokens": 15150,
+        "mean_req_wall_s": 471,
+        "req_tok_per_s": 32.2,
+        "batch_tok_per_s": 122.1
+      },
+      "smoke4": {
+        "done": "4/4",
+        "strict": 3,
+        "lenient": 3,
+        "caps": 1,
+        "mean_tokens": 25140,
+        "mean_req_wall_s": 776,
+        "req_tok_per_s": 32.4,
+        "batch_tok_per_s": null
+      },
+      "lcb20": {
+        "done": "20/20",
+        "strict": 17,
+        "lenient": 17,
+        "caps": 2,
+        "mean_tokens": 11349,
+        "mean_req_wall_s": 364,
+        "req_tok_per_s": 31.2,
+        "batch_tok_per_s": null
+      },
+      "r13": {
+        "done": "13/13",
+        "strict": 10,
+        "lenient": 10,
+        "caps": 1,
+        "mean_tokens": 21238,
+        "mean_req_wall_s": 650,
+        "req_tok_per_s": 32.7,
+        "batch_tok_per_s": null
+      }
     }
   }
 }
