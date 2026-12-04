@@ -57,6 +57,7 @@ sys.path.insert(0, str(V3_DIR))
 from gen_finance_trading import verify_finance_task
 from gen_gamedev import verify_gamedev_task
 from c11_verifier import verify_c11_task
+from multilang_verifier import verify_multilang_task
 
 
 # ---- 13-gram benchmark decontamination ----------------------------------------------------------
@@ -333,6 +334,8 @@ def verify_job(job: dict[str, Any], content: str) -> tuple[bool, str, float]:
         return ok, msg, time.perf_counter() - t0
     if kind == "c11":
         return verify_c11_task(job["raw_task"], content)
+    if kind in ("cpp20", "rust", "ts"):
+        return verify_multilang_task(job["raw_task"], content)
     return False, "unknown_kind", 999.0
 
 
@@ -455,6 +458,25 @@ def build_hard_pool(
                 "track": "native_high",
             })
 
+    ml_pool: list[dict[str, Any]] = []
+    ml_p = V3_DIR / "out/v3_multilang_prompts.jsonl"
+    if ml_p.is_file():
+        for line in ml_p.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            t = json.loads(line)
+            if is_contaminated(t["prompt"], bench):
+                continue
+            ml_pool.append({
+                "id": f"v3_{t['id']}",
+                "kind": t["kind"],
+                "source": t["source"],
+                "license": "MIT",
+                "prompt": t["prompt"],
+                "raw_task": t,
+                "track": "native_high",
+            })
+
     if native_high_frac >= 0.999:
         for j in jobs:
             j["track"] = "native_high"
@@ -467,11 +489,11 @@ def build_hard_pool(
             j["track"] = "native_high" if i in native_high_set else "escalate"
 
     rng.shuffle(jobs)
-    # Prioritize our 24 curated ASan/UBSan-verified C11 systems tasks right at the front of the queue!
-    jobs = c11_pool + jobs
+    # Prioritize curated ASan/UBSan C11 + C++20/Rust/TypeScript systems tasks right at the front!
+    jobs = c11_pool + ml_pool + jobs
     print(
         f"[v3-pool] Built {len(jobs)} decontaminated hard jobs: "
-        f"c11={len(c11_pool)} lc_hard={len(chosen_lc)} math_hard={len(chosen_math)} mit_proc={len(chosen_proc)} | "
+        f"c11={len(c11_pool)} multilang={len(ml_pool)} lc_hard={len(chosen_lc)} math_hard={len(chosen_math)} mit_proc={len(chosen_proc)} | "
         f"escalate={sum(j['track']=='escalate' for j in jobs)} "
         f"native_high={sum(j['track']=='native_high' for j in jobs)}",
         flush=True,
