@@ -655,14 +655,19 @@ async def solve_order_stats(
             rollouts_at_win = 0
             continue
 
-        # Dead-wood guard on top rung: don't burn 200 rollouts on broken/impossible (<6%) items,
-        # while giving genuine 10-25% frontier gold the full 200-rollout runway to reach m=25!
+        # Dead-wood & heavy-task graduation guards on top rung:
+        # 1) Dead-wood: drop broken/impossible (<6%) items cleanly.
+        # 2) Heavy-task graduation: if a near-10k task already has m >= 10 certified passes after >= 40 rollouts
+        #    at < 35% pass rate, graduate cleanly instead of burning 80-120 rollouts on the tail.
         if win_rung_idx + 1 >= len(rungs):
             if rollouts_at_win >= 50 and len(passing) < 3:
                 probe_log.append(f"earlystop_e{win_eff}:{len(passing)}/{rollouts_at_win}")
                 break
             if rollouts_at_win >= 100 and len(passing) < 8:
                 probe_log.append(f"earlystop_e{win_eff}:{len(passing)}/{rollouts_at_win}")
+                break
+            if rollouts_at_win >= 40 and len(passing) >= 10 and (len(passing) / rollouts_at_win) < 0.35:
+                probe_log.append(f"graduate_e{win_eff}:{len(passing)}/{rollouts_at_win}")
                 break
 
         if on_progress:
@@ -681,24 +686,39 @@ async def solve_order_stats(
             asyncio.create_task(sample_one(client, sem, url, model, job["prompt"], win_eff, dyn_cap, sample_temp))
             for _ in range(want_k)
         ]
-        for fut in asyncio.as_completed(tasks):
-            r = await fut
-            rollouts_at_win += 1
-            if r is not None:
-                content, reasoning, out_toks, fr = r
-                if fr != "length" and 0 < out_toks <= max_keep_tokens:
-                    hyg_ok, _ = is_hygiene_ok(content, reasoning)
-                    if hyg_ok:
-                        ok, vmsg, rt_s = await asyncio.to_thread(verify_job, job, content)
-                        if ok:
-                            passing.append((out_toks, rt_s, content, reasoning, vmsg))
-                        elif longest_fail is None or out_toks > longest_fail[0]:
-                            longest_fail = (out_toks, content, reasoning, vmsg)
-                elif fr == "length" and reasoning and len(reasoning) > 64 and not CJK_RE.search(reasoning):
-                    if longest_fail is None or out_toks > longest_fail[0]:
-                        longest_fail = (out_toks, content, reasoning, "length_cap")
-            if on_progress:
-                on_progress(job["id"], {"kind": job["kind"], "track": job["track"], "phase": f"sampling e={win_eff}", "effort": win_eff, "m": len(passing), "m_target": m_target, "rollouts": rollouts_at_win, "valid_toks": sorted(x[0] for x in passing)})
+        try:
+            for fut in asyncio.as_completed(tasks):
+                r = await fut
+                rollouts_at_win += 1
+                if r is not None:
+                    content, reasoning, out_toks, fr = r
+                    if fr != "length" and 0 < out_toks <= max_keep_tokens:
+                        hyg_ok, _ = is_hygiene_ok(content, reasoning)
+                        if hyg_ok:
+                            ok, vmsg, rt_s = await asyncio.to_thread(verify_job, job, content)
+                            if ok:
+                                passing.append((out_toks, rt_s, content, reasoning, vmsg))
+                            elif longest_fail is None or out_toks > longest_fail[0]:
+                                longest_fail = (out_toks, content, reasoning, vmsg)
+                    elif fr == "length" and reasoning and len(reasoning) > 64 and not CJK_RE.search(reasoning):
+                        if longest_fail is None or out_toks > longest_fail[0]:
+                            longest_fail = (out_toks, content, reasoning, "length_cap")
+                if on_progress:
+                    on_progress(job["id"], {"kind": job["kind"], "track": job["track"], "phase": f"sampling e={win_eff}", "effort": win_eff, "m": len(passing), "m_target": m_target, "rollouts": rollouts_at_win, "valid_toks": sorted(x[0] for x in passing)})
+                # Cancel remaining stragglers immediately once target m (or heavy graduation) is reached!
+                if len(passing) >= m_target or (
+                    win_rung_idx + 1 >= len(rungs)
+                    and rollouts_at_win >= 40
+                    and len(passing) >= 10
+                    and (len(passing) / rollouts_at_win) < 0.35
+                ):
+                    break
+        finally:
+            pending = [t for t in tasks if not t.done()]
+            for t in pending:
+                t.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
 
     # Never lose a working trace if a stepped-up rung produced fewer passes
     if best_fallback is not None and len(passing) < len(best_fallback[1]):
@@ -964,7 +984,10 @@ async def run_all(args: argparse.Namespace) -> None:
         write_live_status("generating")
 
     write_live_status("stock_thinking_ret")
-    async with httpx.AsyncClient(timeout=httpx.Timeout(None, connect=30.0)) as client:
+    async with httpx.AsyncClient(
+        timeout=httpx.Timeout(None, connect=30.0),
+        limits=httpx.Limits(max_connections=64, max_keepalive_connections=32),
+    ) as client:
         await generate_thinking_retention(
             client, sem, args.url, args.model, args.thinking_ret, ret_path, bench, args.seed
         )

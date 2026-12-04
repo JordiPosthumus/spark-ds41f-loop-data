@@ -133,17 +133,21 @@ def main() -> None:
     ap.add_argument("--tokenizer", default=str(WORK / "model"))
     ap.add_argument("--out", default=str(WORK / "loopdata_v3"))
     ap.add_argument("--entries-v1", default=str(WORK / "entries_v1"))
+    ap.add_argument("--entries-extra", default=str(WORK / "entries_v3a"))
     ap.add_argument("--hard-traces", default=str(WORK / "v3_traces" / "v3_concise_traces.jsonl"))
     ap.add_argument("--silent-multihop", default=str(WORK / "v3_generators" / "out" / "rows_silent_multihop.jsonl"))
+    ap.add_argument("--onpolicy-direct-multihop", default=str(WORK / "v3_traces" / "v3_onpolicy_direct_multihop.jsonl"))
     ap.add_argument("--classic-lit", default=str(WORK / "v3_traces" / "v3_classic_lit_ret.jsonl"))
     ap.add_argument("--stock-ret", default=str(WORK / "v3_traces" / "v3_stock_thinking_ret.jsonl"))
     ap.add_argument("--v2-clean", default=str(WORK / "loopdata_v2" / "rows.clean.jsonl"))
     ap.add_argument("--n-hard", type=int, default=500)
-    ap.add_argument("--n-silent", type=int, default=150)
-    ap.add_argument("--n-agent", type=int, default=150)
+    ap.add_argument("--n-silent", type=int, default=0)
+    ap.add_argument("--n-direct-multihop", type=int, default=48)
+    ap.add_argument("--n-agent", type=int, default=130)
     ap.add_argument("--n-direct-ret", type=int, default=150)
     ap.add_argument("--n-classic-lit", type=int, default=60)
     ap.add_argument("--n-stock-ret", type=int, default=90)
+    ap.add_argument("--strict-agent-e75", action="store_true", default=True)
     ap.add_argument("--max-tokens", type=int, default=10500)
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--overwrite", action="store_true")
@@ -171,20 +175,37 @@ def main() -> None:
         n_hard += 1
     stats["by_bucket"]["v3_hard_order_stats"] = n_hard
 
-    # 2. Zero-CoT Silent Multi-Hop (sup, direct)
-    smh_raw = _read_jsonl(Path(args.silent_multihop))
-    rng.shuffle(smh_raw)
+    # 2. Zero-CoT Silent Multi-Hop (DEPRECATED — off-policy; default n_silent=0)
     n_smh = 0
-    for r in smh_raw:
-        if n_smh >= args.n_silent:
-            break
-        row = _encode_single_turn(enc, r, kind="sup", source_tag="v3_silent_multihop", max_tokens=args.max_tokens, preserve_think=False)
-        if row is None:
-            stats["dropped_long"]["silent_multihop"] += 1
-            continue
-        rows.append(row)
-        n_smh += 1
+    if args.n_silent > 0:
+        smh_raw = _read_jsonl(Path(args.silent_multihop))
+        rng.shuffle(smh_raw)
+        for r in smh_raw:
+            if n_smh >= args.n_silent:
+                break
+            row = _encode_single_turn(enc, r, kind="sup", source_tag="v3_silent_multihop", max_tokens=args.max_tokens, preserve_think=False)
+            if row is None:
+                stats["dropped_long"]["silent_multihop"] += 1
+                continue
+            rows.append(row)
+            n_smh += 1
     stats["by_bucket"]["v3_silent_multihop"] = n_smh
+
+    # 2b. 100% On-Policy Concise Direct Multi-Hop (Wilks shortest-of-8 in thinking=False mode)
+    n_odmh = 0
+    if args.n_direct_multihop > 0:
+        odmh_raw = _read_jsonl(Path(args.onpolicy_direct_multihop))
+        rng.shuffle(odmh_raw)
+        for r in odmh_raw:
+            if n_odmh >= args.n_direct_multihop:
+                break
+            row = _encode_single_turn(enc, r, kind="sup", source_tag="v3_onpolicy_direct_multihop", max_tokens=args.max_tokens, preserve_think=False)
+            if row is None:
+                stats["dropped_long"]["onpolicy_direct_multihop"] += 1
+                continue
+            rows.append(row)
+            n_odmh += 1
+    stats["by_bucket"]["v3_onpolicy_direct_multihop"] = n_odmh
 
     # 3. Classic Literature Concise-Prose Thinking Retention (ret, think, authentic e=25/50)
     lit_raw = _read_jsonl(Path(args.classic_lit))
@@ -216,9 +237,15 @@ def main() -> None:
         n_sret += 1
     stats["by_bucket"]["v3_stock_thinking_ret"] = n_sret
 
-    # 5 & 6. Reuse concise MIT run_python Agent rows + Direct Retention rows from loopdata_v2 (reusing entries_v1!)
+    # 5 & 6. Reuse concise MIT run_python Agent rows + Direct Retention rows from loopdata_v2 (reusing entries_v1 + entries_v3a!)
     v2_rows = _read_jsonl(Path(args.v2_clean))
-    v2_agents = [r for r in v2_rows if r.get("source") == "agent" and r.get("kind") == "sup" and len(r["input_ids"]) - 1 <= args.max_tokens]
+    v2_agents = [
+        r for r in v2_rows
+        if r.get("source") == "agent"
+        and r.get("kind") == "sup"
+        and len(r["input_ids"]) - 1 <= args.max_tokens
+        and (not args.strict_agent_e75 or (r.get("effort") == 75 and r.get("origin") != "leetcode_agent_ring2"))
+    ]
     v2_agents.sort(key=lambda r: len(r["input_ids"]))  # prefer the most concise verified agent trajectories
     chosen_agents = v2_agents[: args.n_agent]
 
@@ -227,6 +254,8 @@ def main() -> None:
     chosen_dret = v2_direct_ret[: args.n_direct_ret]
 
     idx_v1 = _index_entries_pure(entries_v1)
+    if args.entries_extra:
+        idx_v1 |= _index_entries_pure(Path(args.entries_extra))
     reused_rows: list[dict[str, Any]] = [dict(r) for r in (chosen_agents + chosen_dret)]
 
     stats["by_bucket"]["v2_mit_agent_concise"] = len(chosen_agents)

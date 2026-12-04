@@ -67,7 +67,10 @@ on [`christopherowen/spark-ds41f`](https://github.com/christopherowen/spark-ds41
   ```
 - **Training status:** Complete (`step-000600` exported as `v2-super-coda2@600`, serving live at `T=2, ω=0.20, CED 2560`).
 
-### 3. `v3a_concise_v4` (Wave 1 · `803` Audited Rows · Pure `Effort: 75` Wilks Bottom-5% + Classic Lit + Post-SFT DPO)
+### 3. `v3a_clean_v4` (Wave 1 Audited · **100% On-Policy** · Pure `Effort: 75` Wilks Bottom-5% + Concise On-Policy Direct Multi-Hop + Post-SFT DPO)
+- **Full On-Policy Audit (`2026-12-04`):** [`docs/POLICY_AUDIT.md`](docs/POLICY_AUDIT.md)
+  - During the initial Wave 1 run (`v3a_concise_v4`), we audited every subset after observing `12.7×` gradient spikes (`max 15.73`) and `6.5×` KL spikes (`max 0.942`). We **halted training immediately**, **purged all `150` off-policy synthetic `v3_silent_multihop` rows** and `20` legacy `leetcode_agent_ring2` rows with retroactive `effort=50` bucketing, and replaced them with **`48` 100% on-policy concise Direct multi-hop traces** (`v3_generators/gen_onpolicy_direct_multihop.py`, generated natively by stock `DeepSeek-V4.1-Flash` with `thinking=False`, Wilks shortest-of-8 brevity selection, ~12% of supervised rows).
+  - **Every single supervised (`sup`) row in `v3a_clean_v4` is now 100% on-policy** (stock `DeepSeek-V4.1-Flash-1017`, authentic native effort/mode headers, execution-verified, zero truncations).
 - **Full methodology & live empirical refinements:** [`docs/v3_order_statistics_methodology.md`](docs/v3_order_statistics_methodology.md)
   - 100% pure `Effort: 75 (high)` on-policy order-statistics sampling (`m = 20` verified passes → Wilks bottom-5% `L_(1)`), dynamic `1.6×` median right-tail runaway cap (strictly conservative), procedural template deduplication (`--max-per-template 2`), and zero-cost on-policy DPO sidecar triplets `(chosen = L_(1), rejected_long_pass = L_(m), rejected_fail = longest_clean_fail)`.
   - **`60` Classic Public-Domain Literature close-reading rows** (`scripts/gen_v3_classic_lit_ret.py`) verified for exact verbatim quotation (`quote in passage`), crisp prose, and `-33.5%` tighter `<think>`.
@@ -91,8 +94,9 @@ on [`christopherowen/spark-ds41f`](https://github.com/christopherowen/spark-ds41
 - **`scripts/grid_search_ui.py`** — Self-contained dark-mode web dashboard (`http://127.0.0.1:8766/`) for sweeping **Loop Depth (`T ∈ {1,2,3,4}`)** × **Jason Titus's `LoopCD-Hidden` (`ω ∈ {0.0..0.4}`)** × **Reasoning Effort (`25/50/75/100`)** × **Temperature** with uncapped output budgets, optional automated Ring Two reboots, live Speed × Intelligence Pareto plots, and per-task deterministic verification.
 - **`scripts/build_hard_bench.py`** — Builds a strictly decontaminated hard evaluation slice from **LiveCodeBench v6 Hard** (AtCoder stdin/stdout hidden test cases, MIT) + **12-Hop Zero-CoT Silent Multi-Hop** latent-state tasks.
 - **`scripts/sweep_loop_omega_effort.py`** — Two-stage CLI grid search pairing Jason's `tools/loop_eval.py` (teacher-forced offline `ω` sweep) with live endpoint sweeps.
-- **`v3_generators/`** — 100% MIT procedural prompt, deterministic verifier, and pure-CPU training generators:
-  - `gen_silent_multihop.py` (pure-CPU zero-CoT variable tracking, pointer chasing, modular DAGs, FSMs)
+- **`v3_generators/`** — 100% MIT procedural prompt, deterministic verifier, and on-policy generators:
+  - `gen_onpolicy_direct_multihop.py` (100% on-policy concise Direct multi-hop Wilks shortest-of-8 generator across variable tracking, pointer chasing, modular DAGs, and FSMs — replaces deprecated off-policy `gen_silent_multihop.py`)
+  - `gen_c11_systems.py` + `gen_multilang_pack.py` (`56` MIT execution-verified systems tasks: `24` C11 ASan/UBSan + `10` C++20 ASan/UBSan + `12` zero-`unsafe` Rust + `10` Node22 TypeScript)
   - `gen_finance_trading.py` (Limit Order Book matching, compound backtest bug audits, CRR Binomial/Black-Scholes/Greeks)
   - `gen_gamedev.py` (fixed-timestep ECS audits, 3D Ray-AABB + weighted A*, `O(N²) → Spatial Hash ≥ 5×`, and 9-file long-context mini-repo audits)
   - `run_v3_trace_factory.py` (pure on-policy multi-effort verified trace factory)

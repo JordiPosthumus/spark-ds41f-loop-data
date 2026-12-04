@@ -1,0 +1,38 @@
+{
+  "rows": 700,
+  "new_entries_to_cache": 103,
+  "reused_entries_v1": 597,
+  "by_bucket": {
+    "v3_hard_order_stats": 222,
+    "v3_silent_multihop": 0,
+    "v3_onpolicy_direct_multihop": 48,
+    "v3_classic_lit_ret": 60,
+    "v3_stock_thinking_ret": 90,
+    "v2_mit_agent_concise": 130,
+    "v2_direct_ret": 150
+  },
+  "dropped_long": {
+    "hard": 2
+  },
+  "kind_mode": {
+    "sup:direct": 48,
+    "ret:direct": 150,
+    "ret:think": 150,
+    "sup:think": 352
+  },
+  "effort_counts": {
+    "None": 198,
+    "75": 429,
+    "50": 73
+  },
+  "tokens": {
+    "median": 1207,
+    "p90": 2913,
+    "max": 7039,
+    "total": 1055098
+  },
+  "supervised_tokens": 523541,
+  "est_new_entry_gb": 5.7,
+  "rows_sha256": "bcf01fe7d563469b4331c5628c244459363440236ffbadf9e1f16d07be953192",
+  "tokenizer_sha256": "c90dfa01249db1be4245780a052ede752e1361c612ac6d08e2bdada7d599476b"
+}

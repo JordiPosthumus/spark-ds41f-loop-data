@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import random
 import sys
 import time
@@ -254,8 +255,14 @@ def main() -> None:
         raise SystemExit("No cached DPO pairs available (run --export-missing-npz and mlx_b20_produce first).")
 
     mx.set_cache_limit(int(args.mlx_cache_limit_gb * 1e9))
-    spec, init_loop, _ = LP.load_loop(Path(args.init_ckpt) / "loop")
-    model = LP.LoopModel(args.pack, spec)
+    _tcg = float(os.environ.get("EXL3_TRAIN_CACHE_GB", "0"))
+    if _tcg > 0:
+        from exl3_mlx import block
+        block.set_fast(prefetch=4, lazy_decode=True, expert_f32=False, expert_cache_gb=_tcg, compile=True)
+    spec, init_loop = LP.load_loop(Path(args.init_ckpt) / "loop")
+    model = LP.LoopModel(args.pack, spec, layers=range(21, 40), boundary=20, frozen_spec_layers=(20,))
+    model.keep_ffn_side = True
+    model.keep_attn_side = os.environ.get("EXL3_KEEP_ATTN_SIDE", "0") == "1"
     model.set_loop(init_loop)
     none_lora = {L: {} for L in model.layers}
 
@@ -271,6 +278,7 @@ def main() -> None:
         seed=args.seed,
     )
     opt = T.new_opt(LP.loop_to_tensors(model.loop))
+    entry_steps = {int(q): 0 for q in model.loop["entry"]}
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     log_p = out_dir / "log.jsonl"
@@ -292,15 +300,41 @@ def main() -> None:
             step_m.append(met)
 
         mult = LP.cosine_lr(step, cfg.steps, cfg.warmup_frac, cfg.min_lr_ratio)
-        lr_of = {"gate": cfg.lr * cfg.gate_lr_mult * mult, "lora": cfg.lora_lr * mult}
-        wd_of = {"gate": 0.0, "lora": cfg.wd}
+        max_depth = max(depths, default=0)
+        untouched_passes = {q for q in entry_steps if q >= max_depth}
+
+        def lr_of(k: str) -> float:
+            grp = LS.param_group_of(k)
+            if grp == "gate_gs":
+                return cfg.lr * cfg.gate_lr_mult * mult
+            if grp in ("gate_gm", "entry_proj"):
+                return cfg.lr * mult
+            return cfg.lora_lr * mult
+
+        def wd_of(k: str) -> float:
+            return 0.0 if LP.is_gate_key(k) else cfg.wd
+
+        def frozen_of(k: str) -> bool:
+            q = LS._entry_pass_of(k)
+            return q is not None and q in untouched_passes
+
+        def step_of(k: str, t: int) -> int:
+            q = LS._entry_pass_of(k)
+            return entry_steps[q] + 1 if q is not None else t
+
         params = LP.loop_to_tensors(model.loop)
         new, opt, st = LP.clip_and_adam_groups(
             params, acc, cfg.pairs_per_step, opt,
             lr_of=lr_of,
-            group_of=lambda k: "gate" if k.startswith("loop.entry.") else "lora",
-            wd_of=wd_of, clip=cfg.clip,
+            group_of=LS.param_group_of,
+            wd_of=wd_of,
+            frozen_of=frozen_of,
+            step_of=step_of,
+            clip=cfg.clip,
         )
+        for q in entry_steps:
+            if q not in untouched_passes:
+                entry_steps[q] += 1
         model.set_loop(LP.tensors_to_loop(new, model.spec))
 
         rec = {
