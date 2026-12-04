@@ -113,6 +113,9 @@ def has_repetition_loop(text: str) -> bool:
     return False
 
 
+CJK_RE = re.compile(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]")
+
+
 def is_hygiene_ok(content: str, reasoning: str) -> tuple[bool, str]:
     if not (content or "").strip():
         return False, "empty_content"
@@ -120,6 +123,8 @@ def is_hygiene_ok(content: str, reasoning: str) -> tuple[bool, str]:
         return False, "unclosed_fence"
     if len((reasoning or "").strip()) < 100:
         return False, "too_short_reasoning"
+    if CJK_RE.search(content or "") or CJK_RE.search(reasoning or ""):
+        return False, "cjk_bleed"
     if has_repetition_loop(content) or has_repetition_loop(reasoning):
         return False, "repetition_loop"
     return True, "ok"
@@ -336,6 +341,7 @@ def build_hard_pool(
     n_mit_proc: int,
     native_high_frac: float,
     seed: int,
+    max_per_template: int = 30,
 ) -> list[dict[str, Any]]:
     rng = random.Random(seed)
     jobs: list[dict[str, Any]] = []
@@ -415,15 +421,28 @@ def build_hard_pool(
                 "raw_task": t,
             })
     rng.shuffle(proc_pool)
+    if max_per_template > 0:
+        tpl_seen: dict[str, int] = {}
+        filtered_proc: list[dict[str, Any]] = []
+        for item in proc_pool:
+            tpl = "_".join(item["raw_task"]["id"].split("_")[:-1])
+            if tpl_seen.get(tpl, 0) < max_per_template:
+                tpl_seen[tpl] = tpl_seen.get(tpl, 0) + 1
+                filtered_proc.append(item)
+        proc_pool = filtered_proc
     chosen_proc = proc_pool[:n_mit_proc]
     jobs.extend(chosen_proc)
 
-    hard_indices = [i for i, j in enumerate(jobs) if j["kind"] in ("leetcode", "math")]
-    rng.shuffle(hard_indices)
-    n_native_high = int(len(jobs) * native_high_frac)
-    native_high_set = set(hard_indices[:n_native_high])
-    for i, j in enumerate(jobs):
-        j["track"] = "native_high" if i in native_high_set else "escalate"
+    if native_high_frac >= 0.999:
+        for j in jobs:
+            j["track"] = "native_high"
+    else:
+        hard_indices = [i for i, j in enumerate(jobs) if j["kind"] in ("leetcode", "math")]
+        rng.shuffle(hard_indices)
+        n_native_high = int(len(jobs) * native_high_frac)
+        native_high_set = set(hard_indices[:n_native_high])
+        for i, j in enumerate(jobs):
+            j["track"] = "native_high" if i in native_high_set else "escalate"
 
     rng.shuffle(jobs)
     print(
@@ -471,7 +490,11 @@ async def sample_one(
                 out_toks = int((data.get("usage") or {}).get("completion_tokens") or 0)
                 fr = str(choice.get("finish_reason") or "")
                 return content, reasoning, out_toks, fr
-            except Exception:
+            except httpx.ReadTimeout:
+                print(f"[v3-warn] ReadTimeout (e={effort}, cap={max_tokens}) -> dropping without retry to prevent zombies", flush=True)
+                return None
+            except Exception as exc:
+                print(f"[v3-warn] sample_one err (attempt {attempt+1}/3, e={effort}): {type(exc).__name__}: {exc}", flush=True)
                 await asyncio.sleep(2.0 * (attempt + 1))
     return None
 
@@ -506,36 +529,45 @@ async def solve_order_stats(
         ]
 
     probe_k = 4
-    batch_k = 6
+    batch_k = 8
     sample_temp = 1.0  # Strictly i.i.d. draws at DeepSeek-V4.1's native temp=1.0 for exact Beta(1, m) Wilks bounds!
     probe_log: list[str] = []
 
     win_eff: int | None = None
     win_cap: int = max_keep_tokens
+    win_rung_idx: int = 0
     passing: list[tuple[int, float, str, str, str]] = []  # (out_toks, rt_s, content, reasoning, vmsg)
+    longest_fail: tuple[int, str, str, str] | None = None  # (out_toks, content, reasoning, why) for DPO sidecar
     rollouts_at_win = 0
 
     # Phase A: Probe ascending rungs (4 shots/rung) to find the lowest viable effort rung
-    for eff, cap_tok in rungs:
+    for r_idx, (eff, cap_tok) in enumerate(rungs):
         if on_progress:
             on_progress(job["id"], {"kind": job["kind"], "track": job["track"], "phase": f"probe e={eff}", "effort": eff, "m": 0, "m_target": m_target, "rollouts": 0, "valid_toks": []})
-        res_list = await asyncio.gather(
-            *(sample_one(client, sem, url, model, job["prompt"], eff, cap_tok, sample_temp)
-              for _ in range(probe_k))
-        )
+        probe_tasks = [
+            asyncio.create_task(sample_one(client, sem, url, model, job["prompt"], eff, cap_tok, sample_temp))
+            for _ in range(probe_k)
+        ]
         rung_pass: list[tuple[int, float, str, str, str]] = []
-        for r in res_list:
-            if r is None:
-                continue
-            content, reasoning, out_toks, fr = r
-            if fr == "length" or out_toks <= 0 or out_toks > max_keep_tokens:
-                continue
-            hyg_ok, _ = is_hygiene_ok(content, reasoning)
-            if not hyg_ok:
-                continue
-            ok, vmsg, rt_s = await asyncio.to_thread(verify_job, job, content)
-            if ok:
-                rung_pass.append((out_toks, rt_s, content, reasoning, vmsg))
+        probe_done = 0
+        for fut in asyncio.as_completed(probe_tasks):
+            r = await fut
+            probe_done += 1
+            if r is not None:
+                content, reasoning, out_toks, fr = r
+                if fr != "length" and 0 < out_toks <= max_keep_tokens:
+                    hyg_ok, _ = is_hygiene_ok(content, reasoning)
+                    if hyg_ok:
+                        ok, vmsg, rt_s = await asyncio.to_thread(verify_job, job, content)
+                        if ok:
+                            rung_pass.append((out_toks, rt_s, content, reasoning, vmsg))
+                        elif longest_fail is None or out_toks > longest_fail[0]:
+                            longest_fail = (out_toks, content, reasoning, vmsg)
+                elif fr == "length" and reasoning and len(reasoning) > 64 and not CJK_RE.search(reasoning):
+                    if longest_fail is None or out_toks > longest_fail[0]:
+                        longest_fail = (out_toks, content, reasoning, "length_cap")
+            if on_progress:
+                on_progress(job["id"], {"kind": job["kind"], "track": job["track"], "phase": f"probe e={eff}", "effort": eff, "m": len(rung_pass), "m_target": m_target, "rollouts": probe_done, "valid_toks": sorted(x[0] for x in rung_pass)})
 
         probe_log.append(f"e{eff}:{len(rung_pass)}/{probe_k}")
 
@@ -550,6 +582,7 @@ async def solve_order_stats(
         if len(rung_pass) >= min_viable:
             win_eff = eff
             win_cap = cap_tok
+            win_rung_idx = r_idx
             passing = rung_pass
             rollouts_at_win = probe_k
             break
@@ -557,33 +590,75 @@ async def solve_order_stats(
     if win_eff is None:
         return "fail", {"id": job["id"], "kind": job["kind"], "track": job["track"], "probes": ",".join(probe_log)}
 
-    # Phase B: Order-statistics sampling AT THE WINNING RUNG until m_valid >= m_target or max_rollouts
+    # Phase B: Order-statistics sampling AT THE WINNING RUNG until m_valid >= m_target or max_rollouts.
+    # Smart mid-flight escalation: if a lower rung (e < 75) was a lucky 1/4 probe and starves (<20% pass
+    # rate after >=16 rollouts), step up one effort rung so we collect a true m=25 bottom-5% distribution!
+    best_fallback: tuple[int, list[tuple[int, float, str, str, str]], int] | None = None
     while len(passing) < m_target and rollouts_at_win < max_rollouts:
+        if (
+            win_rung_idx + 1 < len(rungs)
+            and rollouts_at_win >= 16
+            and (len(passing) / max(1, rollouts_at_win)) < 0.20
+        ):
+            if best_fallback is None or len(passing) > len(best_fallback[1]):
+                best_fallback = (win_eff, list(passing), rollouts_at_win)
+            probe_log.append(f"starved_e{win_eff}:{len(passing)}/{rollouts_at_win}->stepup")
+            win_rung_idx += 1
+            win_eff, win_cap = rungs[win_rung_idx]
+            passing = []
+            rollouts_at_win = 0
+            continue
+
+        # Dead-wood guard on top rung: don't burn 200 rollouts on broken/impossible (<6%) items,
+        # while giving genuine 10-25% frontier gold the full 200-rollout runway to reach m=25!
+        if win_rung_idx + 1 >= len(rungs):
+            if rollouts_at_win >= 50 and len(passing) < 3:
+                probe_log.append(f"earlystop_e{win_eff}:{len(passing)}/{rollouts_at_win}")
+                break
+            if rollouts_at_win >= 100 and len(passing) < 8:
+                probe_log.append(f"earlystop_e{win_eff}:{len(passing)}/{rollouts_at_win}")
+                break
+
         if on_progress:
             on_progress(job["id"], {"kind": job["kind"], "track": job["track"], "phase": f"sampling e={win_eff}", "effort": win_eff, "m": len(passing), "m_target": m_target, "rollouts": rollouts_at_win, "valid_toks": sorted(x[0] for x in passing)})
         rem_rollouts = max_rollouts - rollouts_at_win
+        # Dynamic right-tail runaway cap once m >= 4: cuts verbose >1.6x-median outliers without biasing L_(1)
+        dyn_cap = win_cap
+        if len(passing) >= 4:
+            cur_med = int(statistics.median(x[0] for x in passing))
+            dyn_cap = min(win_cap, max(2500, int(cur_med * 1.6)))
         # Dynamic batch size: estimate pass rate so we don't massively overshoot m_target
         est_p = max(0.15, len(passing) / max(1, rollouts_at_win))
         need_passes = m_target - len(passing)
         want_k = min(rem_rollouts, max(2, min(batch_k, int(round(need_passes / est_p)) + 1)))
-        res_list = await asyncio.gather(
-            *(sample_one(
-                client, sem, url, model, job["prompt"], win_eff, win_cap, sample_temp,
-            ) for _ in range(want_k))
-        )
-        rollouts_at_win += want_k
-        for r in res_list:
-            if r is None:
-                continue
-            content, reasoning, out_toks, fr = r
-            if fr == "length" or out_toks <= 0 or out_toks > max_keep_tokens:
-                continue
-            hyg_ok, _ = is_hygiene_ok(content, reasoning)
-            if not hyg_ok:
-                continue
-            ok, vmsg, rt_s = await asyncio.to_thread(verify_job, job, content)
-            if ok:
-                passing.append((out_toks, rt_s, content, reasoning, vmsg))
+        tasks = [
+            asyncio.create_task(sample_one(client, sem, url, model, job["prompt"], win_eff, dyn_cap, sample_temp))
+            for _ in range(want_k)
+        ]
+        for fut in asyncio.as_completed(tasks):
+            r = await fut
+            rollouts_at_win += 1
+            if r is not None:
+                content, reasoning, out_toks, fr = r
+                if fr != "length" and 0 < out_toks <= max_keep_tokens:
+                    hyg_ok, _ = is_hygiene_ok(content, reasoning)
+                    if hyg_ok:
+                        ok, vmsg, rt_s = await asyncio.to_thread(verify_job, job, content)
+                        if ok:
+                            passing.append((out_toks, rt_s, content, reasoning, vmsg))
+                        elif longest_fail is None or out_toks > longest_fail[0]:
+                            longest_fail = (out_toks, content, reasoning, vmsg)
+                elif fr == "length" and reasoning and len(reasoning) > 64 and not CJK_RE.search(reasoning):
+                    if longest_fail is None or out_toks > longest_fail[0]:
+                        longest_fail = (out_toks, content, reasoning, "length_cap")
+            if on_progress:
+                on_progress(job["id"], {"kind": job["kind"], "track": job["track"], "phase": f"sampling e={win_eff}", "effort": win_eff, "m": len(passing), "m_target": m_target, "rollouts": rollouts_at_win, "valid_toks": sorted(x[0] for x in passing)})
+
+    # Never lose a working trace if a stepped-up rung produced fewer passes
+    if best_fallback is not None and len(passing) < len(best_fallback[1]):
+        win_eff, passing, rollouts_at_win = best_fallback
+    if not passing:
+        return "fail", {"id": job["id"], "kind": job["kind"], "track": job["track"], "probes": ",".join(probe_log)}
 
     # Pick certified bottom-5% shortest passing trace (with runtime tie-breaker within 10% length on code!)
     passing.sort(key=lambda x: x[0])
@@ -637,6 +712,48 @@ async def solve_order_stats(
             "finished_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         },
     }
+    # Zero-cost on-policy DPO sidecar: captures BOTH verbose-but-correct L_(m) AND longest failing trace
+    worst_pass = passing[-1] if (len(passing) >= 2 and passing[-1][0] > out_toks) else None
+    dpo_pair: dict[str, Any] = {
+        "id": job["id"],
+        "source": job["source"],
+        "effort": win_eff,
+        "license": job["license"],
+        "prompt": job["prompt"],
+        "chosen": {
+            "content": best_content,
+            "reasoning_content": best_reasoning,
+            "completion_tokens": out_toks,
+            "verify": vmsg,
+        },
+        "rejected_long_pass": (
+            {
+                "content": worst_pass[2],
+                "reasoning_content": worst_pass[3],
+                "completion_tokens": worst_pass[0],
+                "verify": worst_pass[4],
+            }
+            if worst_pass is not None
+            else None
+        ),
+        "rejected_fail": (
+            {
+                "content": longest_fail[1],
+                "reasoning_content": longest_fail[2],
+                "completion_tokens": longest_fail[0],
+                "verify": longest_fail[3],
+            }
+            if longest_fail is not None
+            else None
+        ),
+        "meta": {
+            "m_valid": m_valid,
+            "rollouts_at_win": rollouts_at_win,
+            "median_tok": med_tok,
+            "finished_at": row["meta"]["finished_at"],
+        },
+    }
+    row["_dpo_pair"] = dpo_pair
     return "keep", row
 
 
@@ -723,6 +840,7 @@ async def run_all(args: argparse.Namespace) -> None:
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / "v3_concise_traces.jsonl"
+    dpo_path = out_dir / "v3_dpo_pairs.jsonl"
     fail_path = out_dir / "v3_concise_fails.jsonl"
     slop_path = out_dir / "v3_easy_slop_skipped.jsonl"
     ret_path = out_dir / "v3_stock_thinking_ret.jsonl"
@@ -735,6 +853,7 @@ async def run_all(args: argparse.Namespace) -> None:
         n_mit_proc=args.n_mit_proc,
         native_high_frac=args.native_high_frac,
         seed=args.seed,
+        max_per_template=args.max_per_template,
     )
 
     done_ids: set[str] = set()
@@ -799,7 +918,7 @@ async def run_all(args: argparse.Namespace) -> None:
         write_live_status("generating")
 
     write_live_status("stock_thinking_ret")
-    async with httpx.AsyncClient(timeout=httpx.Timeout(480.0, connect=15.0)) as client:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(None, connect=30.0)) as client:
         await generate_thinking_retention(
             client, sem, args.url, args.model, args.thinking_ret, ret_path, bench, args.seed
         )
@@ -828,8 +947,12 @@ async def run_all(args: argparse.Namespace) -> None:
                     stats["done"] += 1
                     if status == "keep" and payload is not None:
                         if stats["kept"] < args.target_kept:
+                            dpo_rec = payload.pop("_dpo_pair", None)
                             with out_path.open("a", encoding="utf-8") as f:
                                 f.write(json.dumps(payload, ensure_ascii=False) + "\n")
+                            if dpo_rec is not None:
+                                with dpo_path.open("a", encoding="utf-8") as df:
+                                    df.write(json.dumps(dpo_rec, ensure_ascii=False) + "\n")
                             stats["kept"] += 1
                             m = payload["meta"]
                             stats["eff_counts"][payload["effort"]] += 1
@@ -858,8 +981,8 @@ async def run_all(args: argparse.Namespace) -> None:
                     write_live_status("generating")
                 q.task_done()
 
-        # Run multiple problem workers sharing the global request semaphore so both rings stay 100% saturated
-        n_workers = max(4, args.concurrency // 2)
+        # Run ~3 seats per problem (10 workers @ 32 concurrency) to eliminate idle gaps between batches
+        n_workers = max(4, min(10, (args.concurrency + 2) // 3))
         await asyncio.gather(*(worker() for _ in range(n_workers)))
         write_live_status("complete")
 
@@ -878,6 +1001,7 @@ def main() -> None:
     ap.add_argument("--n-lc-hard", type=int, default=480)
     ap.add_argument("--n-math-hard", type=int, default=350)
     ap.add_argument("--n-mit-proc", type=int, default=170)
+    ap.add_argument("--max-per-template", type=int, default=30, help="Max instances per procedural template (e.g. 3 -> 21 diverse rows across all 7 templates)")
     ap.add_argument("--native-high-frac", type=float, default=0.20)
     ap.add_argument("--m-target", type=int, default=25, help="Target valid passes per problem (m=25 -> E[q]=3.8%%, P(<=5%%)=72%%)")
     ap.add_argument("--max-rollouts", type=int, default=40, help="Hard rollout ceiling per problem at winning rung")

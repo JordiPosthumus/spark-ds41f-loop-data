@@ -65,7 +65,26 @@ on [`christopherowen/spark-ds41f`](https://github.com/christopherowen/spark-ds41
     --ckpt-every 100 --val-rows 48 --val-every 100 \
     --probe-val-every 25 --probe-val-rows 12
   ```
-- **Training status:** Wrapping up Steps `550 → 600`; full exported checkpoint (`sushi-dsv41-loop-v1`, SHA-256 verified) + complete `log.jsonl` will be published to Hugging Face & GitHub Releases right after Step 600 finishes!
+- **Training status:** Complete (`step-000600` exported as `v2-super-coda2@600`, serving live at `T=2, ω=0.20, CED 2560`).
+
+### 3. `v3a_concise_v4` (Wave 1 · `803` Audited Rows · Pure `Effort: 75` Wilks Bottom-5% + Classic Lit + Post-SFT DPO)
+- **Full methodology & live empirical refinements:** [`docs/v3_order_statistics_methodology.md`](docs/v3_order_statistics_methodology.md)
+  - 100% pure `Effort: 75 (high)` on-policy order-statistics sampling (`m = 20` verified passes → Wilks bottom-5% `L_(1)`), dynamic `1.6×` median right-tail runaway cap (strictly conservative), procedural template deduplication (`--max-per-template 2`), and zero-cost on-policy DPO sidecar triplets `(chosen = L_(1), rejected_long_pass = L_(m), rejected_fail = longest_clean_fail)`.
+  - **`60` Classic Public-Domain Literature close-reading rows** (`scripts/gen_v3_classic_lit_ret.py`) verified for exact verbatim quotation (`quote in passage`), crisp prose, and `-33.5%` tighter `<think>`.
+  - Built on **Jason Titus's `mlx-stq-trainer` v4 (`9b179c6`)** (`--sushi-compat`, `--freeze-lora-steps 50`, `--anchor-dropout 0.15`, `--lam-stop 0.0 --stop-ce-mask-below 0`), followed by an 80-step post-SFT on-policy DPO polish (`scripts/loop_dpo_train.py`) using frozen Stock `T=1` `teacher_states` as $\pi_{\text{ref}}$.
+- **Data splits (`data/v3a/`):**
+  - `v3_concise_traces_wave1.jsonl.gz` (`207` verified pure `Effort: 75` Wilks bottom-5% traces; Wave 2 scaling to `500` in progress)
+  - `v3_classic_lit_ret.jsonl.gz` (`60` verified pre-1928 public-domain Classic Literature close-reading traces)
+  - `v3_stock_thinking_ret.jsonl.gz` (`142` on-policy Stock Thinking retention traces)
+  - `dpo_pairs_v3a.jsonl.gz` (`172` zero-cost on-policy DPO triplets; median `long_pass / chosen = 2.54×`, `fail / chosen = 2.99×`)
+- **Decontamination receipt (`receipts/v3a/`):**
+  - `rows.clean.decontam.json` — **`803 / 803` kept, `0` dropped (`pass: true`)** across `1,597` HumanEval+ / LiveCodeBench v1–v6 / MBPP+ items (`median 1,056t`, `max 6,880t`, down from `19,755t` in `v2`).
+- **Scripts:**
+  - `scripts/gen_v3_concise_traces.py` — Pure `e=75` `m = 20` order-statistics + DPO sidecar trace factory
+  - `scripts/gen_v3_classic_lit_ret.py` — Deterministic Classic Literature close-reading retention generator
+  - `scripts/build_loopdata_v3.py` — Wave 1/Wave 2 dataset builder with authentic effort-header & `<think>` preservation and SHA-256 `entries_v1` cache reuse
+  - `scripts/loop_dpo_train.py` — Standalone post-SFT length-normalized DPO + RPO + sparse top-k KL trainer for `mlx-stq-trainer`
+  - `scripts/v3_datagen_ui.py` — Live Order-Statistics Data-Gen Studio (`http://127.0.0.1:8767/`)
 
 ## Grid Search Studio (`Depth × Omega × Effort × Temp`) & `v3` Procedural MIT Generators
 

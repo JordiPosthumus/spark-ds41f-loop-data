@@ -64,13 +64,44 @@ Once a problem's viable rung is identified, we keep sampling independent rollout
 
 ---
 
-## 4. Relationship to Prior Work
-- **Related methods:** Shortest-of-N Rejection Sampling Fine-Tuning (RFT), Kimi k1.5 *Long2Short*, O1-Pruner, and Length-Conditioned RLVR (L1 / GRPO length rewards).
-- **Distinctive contributions here:** (1) replacing fixed-`k` sampling with an **adaptive, distribution-free order-statistics stopping rule (`m` valid passes)** that certifies an empirical bottom-5% length quantile per problem regardless of pass rate; (2) coupling continuous numeric effort escalation (`15 → 25 → 50 → 75`) with **authentic-tag native `e=75` order statistics** specifically for recurrent-depth looped transformers (`mlx-stq-trainer`), acting as an exact, stable, single-workstation offline equivalent of length-penalized RLVR.
+## 4. Live Evolution & Empirical Refinements (Wave 1 `v3a` → Wave 2 `v3b`)
+
+Watching the live per-question histograms, scatter plots, and error rates on our Data-Gen Studio (`scripts/v3_datagen_ui.py`) revealed **six concrete empirical upgrades** that we adopted mid-flight and preserved here for posterity:
+
+1. **Pivot to 100% Native `Reasoning Effort: 75 (high)` (`--native-high-frac 1.0`):**
+   - Under the initial 80% ascending escalation (`15 → 25 → 50 → 75`), **71% of completed problems landed on `e = 15`** — a header almost nobody uses in production or benchmarks (`all33`, `JordiBench`, StarGate daily use all run at `high = 75`).
+   - Meanwhile, our very first native `e = 75` problem (`arithmetic-slices-ii-subsequence`, `26/26`) compressed **`1,041t → 404t` (`-61%`)** cleanly with **zero KL conflict**.
+   - Switching to **100% `Effort: 75 (high)`** concentrated 5× more bottom-5% conciseness signal onto the exact header used at inference, eliminated wasted `e = 15 / 25 / 50` probe failures, and raised pass rates on hard Olympiad math.
+2. **200-Rollout Frontier Runway + Binomial Dead-Wood Guard (`--max-rollouts 200`):**
+   - Fixed "Best-of-8" or a 40-rollout cap starves the exact frontier problems that matter most (e.g., on a 25%–30% pass-rate problem, 40 tries yields only ~10 passes, and Best-of-8 yields ~2 passes = 0% compression).
+   - Raising `--max-rollouts 40 → 200` with a Binomial early-stop guard (`<3` passes at 50 tries or `<8` at 100 tries) let brutal frontier problems like `v3_math_03b76c2b` (**70% error rate, `26 / 86` verified passes**) reach full Wilks certification (**`2,273t → 1,344t`, `-41%`**) without stalling on broken specs.
+3. **Dynamic Right-Tail Runaway Cap (Conservative Right-Censored Order Statistics) + `m = 20`:**
+   - Once a problem collects `m ≥ 4` valid passes, remaining rollouts cap at `min(10240, max(2500, int(1.6 * current_median)))`, cutting ~30–40% of wasted runaway upper-tail tokens.
+   - **Conservative statistical guarantee:** Because censored rollouts past `1.6×` median are excluded from `valid_toks`, *both* the displayed compression `%` (lower bound vs. Stock's true uncensored median) and the Wilks quantile bound ($\mathbb{E}[F(L_{(1)})] = \frac{1}{m + k + 1} \le \frac{1}{21} = 4.76\%$) are **strictly conservative**!
+4. **Procedural Template Deduplication (`--max-per-template 2`):**
+   - Auditing our `216` procedural gamedev/finance prompts revealed they were stamped from **7 base templates repeated 30–36× each** (and 5× heavier per rollout than LeetCode/Math). Deduplicating to **2 instances per template (`14` rows across all 7 real-world engineering skills)** eliminated template memorization and more than doubled fleet throughput.
+5. **Classic Public-Domain Literature Concise-Prose Retention (`scripts/gen_v3_classic_lit_ret.py`):**
+   - Live inspection of UltraChat thinking retention caught noisy web-scraped crystal-healing/SEO blurbs ("Smoky Quartz").
+   - We built a deterministic, zero-LLM-judge close-reading factory over **17 Project Gutenberg public-domain classics** (Austen, Melville, Shelley, Douglass, Darwin, Marcus Aurelius, Bacon, Thoreau, Emerson, Dostoevsky, Dickens, George Eliot, Conrad, Montaigne, Franklin, Mill, Swift): 8 varied natural prompts, verbatim quote verification (`quote in passage`, zero hallucinated quotes), 50–165 word completeness/brevity floor, pure flowing prose (no chatbot openers or rigid `Quote:` forms), selecting shortest `<think>` of `m = 8` passes (`60` verified rows, avg `87` words, `-33.5%` tighter thinking).
+6. **Zero-Cost On-Policy DPO Triplets (`v3_dpo_pairs.jsonl`) + Standalone Post-SFT Polish (`scripts/loop_dpo_train.py`):**
+   - For every certified problem, we save `(chosen = L_(1), rejected_long_pass = L_(m), rejected_fail = longest_clean_fail)` at **zero extra GPU cost**.
+   - Built standalone `scripts/loop_dpo_train.py` (zero modifications to upstream `mlx-stq-trainer`), implementing **length-normalized DPO + RPO (`chosen_ce`) + sparse top-k KL** using the frozen Stock `T=1` teacher (`LoopModel.teacher_states`) as $\pi_{\text{ref}}$ for free — enabling clean head-to-head A/B comparison of **pure Wilks SFT** vs **Wilks SFT + Post-SFT DPO**.
+
+### Wave 1 (`loopdata_v3a`) Empirical Snapshot & `v4` Trainer Integration
+- **`803` rows total** (`203` pure `Effort: 75` Wilks + `150` Silent Multi-Hop + `150` concise MIT agent + `60` Classic Literature + `90` clean practical UltraChat Thinking + `150` Direct; **`803 / 803` clean, `0` dropped** across 1,597 benchmark items via official `tools/loop_decontam.py`).
+- **Length profile:** median **`1,056t`**, p90 **`2,710t`**, max **`6,880t`** (down from `19,755t` in `v2`; top-5 longest traces audited at `0.98–1.00` unique-line ratio, zero repetition crud).
+- **DPO contrast (`172` triplets):** `rejected_long_pass / chosen` median **`2.54×`** (mean `3.37×`); `rejected_fail / chosen` (`101` pairs) median **`2.99×`**.
+- **Training recipe (synced to `@jasontitus` `mlx-stq-trainer@9b179c6`):** `--sushi-compat` (Open-Channel `entry.b` init, 100% compatible with `spark-ds41f:candidate-78`), `--freeze-lora-steps 50`, `--anchor-dropout 0.15`, `--coda-lora-layers 2`, `--lam-stop 0.0 --stop-ce-mask-below 0`, `EXL3_TRAIN_CACHE_GB=64`, followed by 80-step post-SFT DPO polish.
 
 ---
 
-## 5. Attribution
-- **Jason Titus (`@jasontitus`):** Recurrent-depth DeepSeek-V4.1 loop architecture, `mlx-stq-trainer`, readout-layer freeze (`--coda-lora-layers 2`), `LoopCD-Hidden`, and `dsv41-loop-eval`.
+## 5. Relationship to Prior Work
+- **Related methods:** Shortest-of-N Rejection Sampling Fine-Tuning (RFT), Kimi k1.5 *Long2Short*, O1-Pruner, Length-Conditioned RLVR (L1 / GRPO length rewards), and Iterative Reasoning Preference Optimization (Pang et al., 2024).
+- **Distinctive contributions here:** (1) replacing fixed-`k` sampling with an **adaptive, distribution-free order-statistics stopping rule (`m` valid passes)** plus **conservative right-tail censoring** that certifies an empirical bottom-5% length quantile per problem regardless of pass rate; (2) pairing 100% authentic `Effort: 75` bottom-5% SFT with **zero-cost prompt-matched on-policy DPO triplets** (`L_(1)` vs `L_(m)` / longest fail) and **verbatim-quote-verified public-domain literature retention** specifically for recurrent-depth looped transformers (`mlx-stq-trainer`).
+
+---
+
+## 6. Attribution
+- **Jason Titus (`@jasontitus`):** Recurrent-depth DeepSeek-V4.1 loop architecture, `mlx-stq-trainer` (`v4` Open-Channel `--sushi-compat`, `--freeze-lora-steps`, `--anchor-dropout`, `--coda-lora-layers 2`), `LoopCD-Hidden`, and `dsv41-loop-eval`.
 - **Christopher Owen (`@christopherowen`):** `spark-ds41f` fused CUDA/TileLang runtime for DGX Spark TP3.
-- **Jordi Posthumus (`@JordiPosthumus`):** Ascending effort escalation & distribution-free bottom-5th-percentile order-statistics dataset strategy, dual-ring StarGate orchestration, and clean-room MIT dataset suite.
+- **Jordi Posthumus (`@JordiPosthumus`):** Distribution-free bottom-5th-percentile order-statistics strategy, conservative right-tail censoring, public-domain classic literature concise-prose retention, zero-cost on-policy DPO triplet harvesting, dual-ring StarGate orchestration, and clean-room MIT dataset suite.

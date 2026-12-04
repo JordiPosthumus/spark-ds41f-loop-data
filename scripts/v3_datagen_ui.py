@@ -103,14 +103,58 @@ def _build_snapshot() -> dict[str, Any]:
             "prompt_preview": prompt_txt,
         })
 
+    ret_toks = [int((r.get("meta") or {}).get("completion_tokens") or 0) for r in ret_rows]
+    ret_eff_counts = Counter(str(r.get("effort")) for r in ret_rows)
+    ret_items: list[dict[str, Any]] = []
+    for r in ret_rows[-60:]:
+        m = r.get("meta") or {}
+        msgs = r.get("messages") or []
+        prompt_txt = str(msgs[0].get("content") or "")[:360] if msgs else ""
+        ret_items.append({
+            "id": r.get("id", "")[:26],
+            "effort": r.get("effort"),
+            "tok": int(m.get("completion_tokens") or 0),
+            "prompt_preview": prompt_txt,
+        })
+
+    from datetime import datetime
     target_kept = int(live.get("target_kept") or 500)
     ret_target = int(live.get("thinking_ret_target") or 150)
     started_at = float(live.get("started_at") or 0.0)
     now = time.time()
     elapsed_s = max(1.0, now - started_at) if started_at > 0 else 0.0
-    rate_per_hr = (len(items) / (elapsed_s / 3600.0)) if (elapsed_s > 30 and len(items) > 0) else 0.0
+
+    # Rolling Phase-2 throughput from actual `finished_at` timestamps (immune to process restarts!)
+    fin_ts: list[float] = []
+    for it in items:
+        fs = it.get("finished_at") or ""
+        if fs:
+            try:
+                fin_ts.append(datetime.fromisoformat(fs).timestamp())
+            except Exception:
+                pass
+    fin_ts.sort()
+    if fin_ts:
+        elapsed_s = max(elapsed_s, now - fin_ts[0])
+    rate_per_hr = 0.0
+    if len(fin_ts) >= 2:
+        # Prefer completions finished AFTER the latest restart once >=3 have landed; else rolling 45m / full span
+        post_restart = [t for t in fin_ts if started_at > 0 and t >= started_at]
+        if len(post_restart) >= 3 and (now - started_at) >= 180.0:
+            rate_per_hr = len(post_restart) / ((now - started_at) / 3600.0)
+        else:
+            win_ts = [t for t in fin_ts if now - t <= 2700.0]
+            if len(win_ts) >= 3:
+                span_s = max(300.0, now - win_ts[0])
+                rate_per_hr = len(win_ts) / (span_s / 3600.0)
+            else:
+                span_s = max(300.0, now - fin_ts[0])
+                rate_per_hr = len(fin_ts) / (span_s / 3600.0)
+
     rem = max(0, target_kept - len(items))
     eta_hr = (rem / rate_per_hr) if rate_per_hr > 0.05 else None
+    ret_rate_per_min = (len(ret_rows) / (elapsed_s / 60.0)) if (elapsed_s > 15 and len(ret_rows) > 0) else 0.0
+    ret_eta_min = (max(0, ret_target - len(ret_rows)) / ret_rate_per_min) if ret_rate_per_min > 0.1 else None
 
     return {
         "phase": live.get("phase", "idle"),
@@ -125,6 +169,11 @@ def _build_snapshot() -> dict[str, Any]:
         "easy_slop": len(slop_rows),
         "ret_kept": len(ret_rows),
         "ret_target": ret_target,
+        "ret_eta_min": round(ret_eta_min, 1) if ret_eta_min is not None else None,
+        "ret_toks": ret_toks,
+        "ret_med_tok": round(statistics.median(ret_toks)) if ret_toks else 0,
+        "ret_eff_counts": dict(ret_eff_counts),
+        "ret_items": list(reversed(ret_items)),
         "elapsed_min": round(elapsed_s / 60.0, 1),
         "rate_per_hr": round(rate_per_hr, 1),
         "eta_hr": round(eta_hr, 2) if eta_hr is not None else None,
@@ -240,27 +289,31 @@ HTML = r"""<!doctype html>
       <div class="preview" id="prompt-preview">Select a question to inspect its prompt &amp; exact length distribution...</div>
     </div>
     <div class="card">
-      <h2><span>Compression Scatter: Median vs Bottom-5% Winner</span><span style="font-size:10px;color:var(--muted);">Below diagonal = compressed</span></h2>
+      <h2><span>Compression Scatter: Median vs Bottom-5% Winner</span><span style="font-size:10px;color:var(--muted);">Click any dot to inspect its histogram</span></h2>
       <svg id="scat-svg" viewBox="0 0 540 245"></svg>
+      <div style="margin-top:10px;border-top:1px solid var(--border);padding-top:10px;">
+        <h2 style="margin-bottom:6px;"><span>Fleet Compression Distribution (% Cut vs Stock Median)</span><span id="comp-sub" style="color:var(--green);font-size:11px;"></span></h2>
+        <svg id="comp-svg" viewBox="0 0 540 120"></svg>
+      </div>
     </div>
   </div>
 
   <div class="card">
-    <h2><span>Completed Certified Questions (Newest First — Click row for Histogram)</span><span id="tbl-cnt">0 rows</span></h2>
-    <div style="overflow-x:auto;max-height:420px;overflow-y:auto;">
+    <h2><span>Completed Certified Questions (Click any column header to sort · Click row for Histogram)</span><span id="tbl-cnt">0 rows</span></h2>
+    <div style="overflow-x:auto;max-height:440px;overflow-y:auto;">
       <table>
         <thead>
           <tr>
-            <th>Question ID</th>
-            <th>Source</th>
+            <th style="cursor:pointer;" onclick="setSort('newest')">Question ID <span id="s-newest"></span></th>
+            <th style="cursor:pointer;" onclick="setSort('source')">Source <span id="s-source"></span></th>
             <th>Effort</th>
-            <th>Track</th>
-            <th class="num">Valid m / N</th>
-            <th class="num">Winner L_(1)</th>
-            <th class="num">Median</th>
-            <th class="num">IQR</th>
-            <th class="num">Compression</th>
-            <th class="num">E[q]</th>
+            <th class="num" style="cursor:pointer;color:#f59e0b;" onclick="setSort('err_rate')">Error % <span id="s-err_rate"></span></th>
+            <th class="num" style="cursor:pointer;" onclick="setSort('rollouts')">Valid m / N <span id="s-rollouts"></span></th>
+            <th class="num" style="cursor:pointer;" onclick="setSort('win_tok')">Winner L_(1) <span id="s-win_tok"></span></th>
+            <th class="num" style="cursor:pointer;" onclick="setSort('med_tok')">Median <span id="s-med_tok"></span></th>
+            <th class="num" style="cursor:pointer;" onclick="setSort('iqr_tok')">IQR <span id="s-iqr_tok"></span></th>
+            <th class="num" style="cursor:pointer;" onclick="setSort('cut')">Compression <span id="s-cut"></span></th>
+            <th class="num" style="cursor:pointer;" onclick="setSort('est_q')">E[q] <span id="s-est_q"></span></th>
             <th>Probes</th>
           </tr>
         </thead>
@@ -273,6 +326,18 @@ HTML = r"""<!doctype html>
 <script>
 let selectedId = null;
 let lastData = null;
+let sortKey = "newest";
+let sortDir = -1; // -1 = desc, +1 = asc
+
+function setSort(k) {
+  if (sortKey === k) {
+    sortDir = -sortDir;
+  } else {
+    sortKey = k;
+    sortDir = (k === "source") ? 1 : -1;
+  }
+  if (lastData) render(lastData);
+}
 
 function drawHistogram(item) {
   const svg = document.getElementById("hist-svg");
@@ -350,6 +415,15 @@ function drawScatter(items) {
 
   let out = "";
   out += `<line x1="${xOf(0)}" y1="${yOf(0)}" x2="${xOf(maxT)}" y2="${yOf(maxT)}" stroke="#334155" stroke-dasharray="4,4"/>`;
+  out += `<text x="${xOf(maxT*0.86)}" y="${yOf(maxT*0.91)}" fill="#64748b" font-size="9">0% cut (y=x)</text>`;
+  out += `<line x1="${xOf(0)}" y1="${yOf(0)}" x2="${xOf(maxT)}" y2="${yOf(maxT*0.5)}" stroke="#238636" stroke-opacity="0.7" stroke-dasharray="4,3"/>`;
+  out += `<text x="${xOf(maxT*0.82)}" y="${yOf(maxT*0.44)}" fill="#3fb950" font-size="9" font-weight="700">-50% cut</text>`;
+  // Effort color legend
+  const leg = [[15,"#39c5cf"],[25,"#3fb950"],[50,"#58a6ff"],[75,"#bc8cff"]];
+  leg.forEach(([ef, col], idx) => {
+    const lx = pl + 8 + idx * 54;
+    out += `<circle cx="${lx}" cy="${pt+6}" r="3.6" fill="${col}"/><text x="${lx+7}" y="${pt+9}" fill="#8b9bb4" font-size="9.5">e=${ef}</text>`;
+  });
   for (let i = 0; i <= 4; i++) {
     const tv = Math.round(maxT * i / 4);
     out += `<line x1="${pl}" y1="${yOf(tv)}" x2="${W-pr}" y2="${yOf(tv)}" stroke="#1b2436" stroke-dasharray="2,3"/>`;
@@ -359,59 +433,140 @@ function drawScatter(items) {
   out += `<text x="${pl+pw/2}" y="${H-4}" fill="#8b9bb4" font-size="10" text-anchor="middle">Empirical Median Length (tok)</text>`;
   for (const it of items) {
     const col = eCol[it.effort] || "#58a6ff";
-    out += `<circle cx="${xOf(it.med_tok).toFixed(1)}" cy="${yOf(it.win_tok).toFixed(1)}" r="4.2" fill="${col}" fill-opacity="0.82" stroke="#0b0e14" stroke-width="0.8">
-      <title>${it.id} (e=${it.effort})&#10;Median: ${it.med_tok}t -> Winner: ${it.win_tok}t (${Math.round((1-it.compression)*100)}% cut, m=${it.m_valid})</title></circle>`;
+    const isSel = selectedId === it.id;
+    out += `<circle cx="${xOf(it.med_tok).toFixed(1)}" cy="${yOf(it.win_tok).toFixed(1)}" r="${isSel ? 6.2 : 4.5}" fill="${col}" fill-opacity="0.88" stroke="${isSel ? '#ffffff' : '#0b0e14'}" stroke-width="${isSel ? 1.8 : 0.9}" style="cursor:pointer;" onclick="selectItem('${it.id}')">
+      <title>${it.id} (e=${it.effort})&#10;Median: ${it.med_tok}t -> Winner: ${it.win_tok}t (-${Math.round((1-it.compression)*100)}% cut, m=${it.m_valid}/${it.rollouts})</title></circle>`;
+  }
+  svg.innerHTML = out;
+}
+
+function drawCompDist(items) {
+  const svg = document.getElementById("comp-svg");
+  const sub = document.getElementById("comp-sub");
+  if (!items.length) {
+    svg.innerHTML = `<text x="270" y="64" fill="#6e7f99" text-anchor="middle" font-size="11">Waiting for certified questions...</text>`;
+    sub.textContent = "";
+    return;
+  }
+  const cuts = items.map(it => Math.max(0, Math.min(90, (1 - it.compression) * 100)));
+  const sorted = [...cuts].sort((a,b) => a - b);
+  const med = sorted[Math.floor(sorted.length / 2)];
+  const p75 = sorted[Math.floor(sorted.length * 0.75)];
+  sub.textContent = `Med -${med.toFixed(0)}% · P75 -${p75.toFixed(0)}% (n=${items.length})`;
+  const W = 540, H = 120, pl = 34, pr = 14, pt = 14, pb = 24;
+  const pw = W - pl - pr, ph = H - pt - pb;
+  const nBins = 9; // 0-10, 10-20, ..., 80-90%
+  const counts = new Array(nBins).fill(0);
+  for (const c of cuts) counts[Math.min(nBins - 1, Math.floor(c / 10))]++;
+  const maxC = Math.max(1, ...counts);
+  let out = "";
+  for (let b = 0; b < nBins; b++) {
+    const bx = pl + (b / nBins) * pw + 2;
+    const bw = (pw / nBins) - 4;
+    const bh = (counts[b] / maxC) * ph;
+    const by = pt + ph - bh;
+    const col = b >= 5 ? "#3fb950" : (b >= 3 ? "#39c5cf" : "#58a6ff");
+    out += `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="3" fill="${col}" fill-opacity="0.82"><title>-${b*10}% to -${(b+1)*10}% cut: ${counts[b]} problem(s)</title></rect>`;
+    if (counts[b] > 0) out += `<text x="${(bx+bw/2).toFixed(1)}" y="${(by-3).toFixed(1)}" fill="#cbd5e1" font-size="9" text-anchor="middle">${counts[b]}</text>`;
+    out += `<text x="${(bx+bw/2).toFixed(1)}" y="${H-8}" fill="#8b9bb4" font-size="9" text-anchor="middle">-${b*10}%</text>`;
   }
   svg.innerHTML = out;
 }
 
 function render(d) {
   lastData = d;
+  const isRetPhase = (d.phase === "stock_thinking_ret" && d.kept === 0);
   document.getElementById("phase-txt").textContent = `${d.phase} · ${d.url} (c=${d.concurrency}, m=${d.m_target})`;
-  document.getElementById("k-kept").textContent = `${d.kept} / ${d.target_kept}`;
-  document.getElementById("k-ret").textContent = `Stock Thinking Ret: ${d.ret_kept} / ${d.ret_target}`;
-  document.getElementById("k-eta").textContent = d.eta_hr !== null ? `~${d.eta_hr}h left` : (d.phase === "stock_thinking_ret" ? "Retaining..." : "Estimating...");
-  document.getElementById("k-rate").textContent = `${d.rate_per_hr} prob/hr · ${d.elapsed_min}m elapsed`;
-  document.getElementById("k-comp").textContent = d.kept ? `-${d.avg_compression_pct}%` : "—";
-  document.getElementById("k-toks").textContent = `Avg Win ${d.avg_win_tok}t vs Med ${d.avg_med_tok}t`;
-  document.getElementById("k-m").textContent = d.kept ? `${d.avg_m} / ${d.m_target}` : "—";
+  document.getElementById("k-kept").textContent = isRetPhase ? `${d.ret_kept} / ${d.ret_target} ret` : `${d.kept} / ${d.target_kept}`;
+  document.getElementById("k-ret").textContent = isRetPhase ? `Phase 1: Stock Thinking Retention (Phase 2: 0 / ${d.target_kept})` : `Stock Thinking Ret: ${d.ret_kept} / ${d.ret_target}`;
+  document.getElementById("k-eta").textContent = d.eta_hr !== null ? `~${d.eta_hr}h left` : (isRetPhase ? (d.ret_eta_min !== null ? `~${d.ret_eta_min}m to Ph2` : "Phase 1...") : "Estimating...");
+  document.getElementById("k-rate").textContent = isRetPhase ? `${d.ret_kept} ret rows · ${d.elapsed_min}m elapsed` : `${d.rate_per_hr} prob/hr · ${d.elapsed_min}m elapsed`;
+  document.getElementById("k-comp").textContent = d.kept ? `-${d.avg_compression_pct}%` : (isRetPhase ? `${d.ret_med_tok}t med` : "—");
+  document.getElementById("k-toks").textContent = d.kept ? `Avg Win ${d.avg_win_tok}t vs Med ${d.avg_med_tok}t` : `Phase 1 Stock Thinking median length`;
+  document.getElementById("k-m").textContent = d.kept ? `${d.avg_m} / ${d.m_target}` : (isRetPhase ? `Ph1 (${d.ret_kept}/${d.ret_target})` : "—");
   const eq = d.avg_m > 0 ? (100 / (d.avg_m + 1)).toFixed(1) : "3.8";
   document.getElementById("k-q").textContent = `Avg E[quantile] ≈ ${eq}% (cap ≤${d.max_keep_tokens}t)`;
-  const eStr = [15,25,50,75].map(e => `e${e}:${d.eff_counts[String(e)]||0}`).join(" · ");
+  const effSrc = isRetPhase ? (d.ret_eff_counts || {}) : (d.eff_counts || {});
+  const eStr = [15,25,50,75].map(e => `e${e}:${effSrc[String(e)]||0}`).join(" · ");
   document.getElementById("k-eff").textContent = eStr;
   document.getElementById("k-drop").textContent = `Fail: ${d.failed} · Easy Slop Dropped: ${d.easy_slop}`;
 
-  const pct = Math.min(100, Math.round((d.kept / Math.max(1, d.target_kept)) * 100));
-  document.getElementById("p-pct").textContent = `${pct}% (${d.kept}/${d.target_kept})`;
+  const pct = isRetPhase
+    ? Math.min(100, Math.round((d.ret_kept / Math.max(1, d.ret_target)) * 100))
+    : Math.min(100, Math.round((d.kept / Math.max(1, d.target_kept)) * 100));
+  document.getElementById("p-pct").textContent = isRetPhase
+    ? `Phase 1 (Stock Thinking Retention): ${pct}% (${d.ret_kept}/${d.ret_target}) — Hard Order-Stats start next!`
+    : `Phase 2 (Hard Order-Stats): ${pct}% (${d.kept}/${d.target_kept})`;
   document.getElementById("p-bar").style.width = pct + "%";
 
   const ifEntries = Object.entries(d.in_flight || {});
-  document.getElementById("if-cnt").textContent = `${ifEntries.length} active`;
-  document.getElementById("inflight-box").innerHTML = ifEntries.length ? ifEntries.map(([id, st]) => `
-    <div class="if-box" onclick="selectItem('${id}')">
+  document.getElementById("if-cnt").textContent = isRetPhase ? `Phase 1 active (${d.ret_kept}/${d.ret_target})` : `${ifEntries.length} active`;
+  document.getElementById("inflight-box").innerHTML = ifEntries.length ? ifEntries.map(([id, st]) => {
+    const toks = st.valid_toks || [];
+    const best = toks.length ? ` · min ${toks[0]}t` : "";
+    const ipct = Math.min(100, Math.round((st.m / Math.max(1, st.m_target)) * 100));
+    return `
+    <div class="if-box" style="${selectedId === id ? 'border-color:var(--accent);background:#1b2538;' : ''}" onclick="selectItem('${id}')">
       <div class="if-id">${id}</div>
-      <div class="if-sub">${st.phase} · m=${st.m}/${st.m_target} (rollouts=${st.rollouts}) · ${st.kind}</div>
-    </div>
-  `).join("") : `<div style="color:var(--muted);font-size:12px;">${d.phase === "stock_thinking_ret" ? "Generating 150 Stock Thinking retention rows first (~2 min)..." : "No active problems in flight."}</div>`;
+      <div class="if-sub"><span class="badge e${st.effort}">e=${st.effort}</span> ${st.phase} · <b>m=${st.m}/${st.m_target}</b> (N=${st.rollouts})${best} · ${st.kind}</div>
+      <div class="prog-wrap" style="height:5px;margin-top:6px;"><div class="prog-bar" style="width:${ipct}%;"></div></div>
+    </div>`;
+  }).join("") : `<div style="color:var(--muted);font-size:12px;">${isRetPhase ? `Phase 1 active on BOTH DGX Spark rings via StarGate (${d.ret_kept} / ${d.ret_target} Stock Thinking retention rows complete). Live m/25 hard order-statistics cards will automatically populate here in ~${d.ret_eta_min || 3} min!` : "No active problems in flight."}</div>`;
 
-  document.getElementById("tbl-cnt").textContent = `${d.items.length} certified`;
-  document.getElementById("tbody").innerHTML = d.items.map(it => `
-    <tr class="row ${selectedId === it.id ? "sel" : ""}" onclick="selectItem('${it.id}')">
-      <td><code>${it.id}</code></td>
-      <td>${it.source.replace("v3_", "")}</td>
-      <td><span class="badge e${it.effort}">e=${it.effort}</span></td>
-      <td>${it.track}</td>
-      <td class="num">${it.m_valid} / ${it.rollouts}</td>
-      <td class="num" style="color:var(--green);font-weight:700;">${it.win_tok}t</td>
-      <td class="num">${it.med_tok}t</td>
-      <td class="num">${it.iqr_tok}t</td>
-      <td class="num" style="color:var(--cyan);font-weight:700;">-${Math.round((1 - it.compression) * 100)}%</td>
-      <td class="num">${(it.est_q * 100).toFixed(1)}%</td>
-      <td style="color:var(--muted);font-size:11px;">${it.probes}</td>
-    </tr>
-  `).join("");
+  if (isRetPhase && (d.ret_items || []).length) {
+    document.getElementById("tbl-cnt").textContent = `${d.ret_kept} / ${d.ret_target} retention rows (Phase 1)`;
+    document.getElementById("tbody").innerHTML = d.ret_items.map(r => `
+      <tr class="row">
+        <td><code>${r.id}</code></td>
+        <td>stock_thinking_ret</td>
+        <td><span class="badge e${r.effort}">e=${r.effort}</span></td>
+        <td>retention</td>
+        <td class="num">1 / 1</td>
+        <td class="num" style="color:var(--accent);font-weight:700;">${r.tok}t</td>
+        <td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td>
+        <td style="color:var(--muted);font-size:11px;max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${(r.prompt_preview || "").replace(/</g, "&lt;")}</td>
+      </tr>
+    `).join("");
+  } else {
+    const keys = ["newest","source","err_rate","rollouts","win_tok","med_tok","iqr_tok","cut","est_q"];
+    for (const k of keys) {
+      const el = document.getElementById("s-" + k);
+      if (el) el.textContent = (sortKey === k) ? (sortDir < 0 ? "▼" : "▲") : "";
+    }
+    const enriched = d.items.map((it, idx) => ({
+      ...it,
+      _idx: idx,
+      err_rate: Math.max(0, 1 - (it.m_valid / Math.max(1, it.rollouts))),
+      cut: 1 - it.compression,
+    }));
+    enriched.sort((a, b) => {
+      if (sortKey === "newest") return sortDir < 0 ? (a._idx - b._idx) : (b._idx - a._idx);
+      if (sortKey === "source") return sortDir * a.source.localeCompare(b.source);
+      return sortDir * ((a[sortKey] ?? 0) - (b[sortKey] ?? 0));
+    });
+    document.getElementById("tbl-cnt").textContent = `${d.items.length} certified`;
+    document.getElementById("tbody").innerHTML = enriched.map(it => {
+      const errPct = Math.round(it.err_rate * 100);
+      const errCol = errPct >= 50 ? "#f85149" : (errPct >= 20 ? "#d29922" : "var(--muted)");
+      return `
+      <tr class="row ${selectedId === it.id ? "sel" : ""}" onclick="selectItem('${it.id}')">
+        <td><code>${it.id}</code></td>
+        <td>${it.source.replace("v3_", "")}</td>
+        <td><span class="badge e${it.effort}">e=${it.effort}</span></td>
+        <td class="num" style="color:${errCol};font-weight:700;">${errPct}%</td>
+        <td class="num">${it.m_valid} / ${it.rollouts}</td>
+        <td class="num" style="color:var(--green);font-weight:700;">${it.win_tok}t</td>
+        <td class="num">${it.med_tok}t</td>
+        <td class="num">${it.iqr_tok}t</td>
+        <td class="num" style="color:var(--cyan);font-weight:700;">-${Math.round(it.cut * 100)}%</td>
+        <td class="num">${(it.est_q * 100).toFixed(1)}%</td>
+        <td style="color:var(--muted);font-size:11px;">${it.probes}</td>
+      </tr>`;
+    }).join("");
+  }
 
   drawScatter(d.items);
+  drawCompDist(d.items);
 
   let chosen = null;
   if (selectedId) {
@@ -422,9 +577,27 @@ function render(d) {
     }
   }
   if (!chosen && d.items.length) chosen = d.items[0];
+  if (!chosen && !isRetPhase && ifEntries.length) {
+    const sortedInf = [...ifEntries].sort((a,b) => (b[1].valid_toks||[]).length - (a[1].valid_toks||[]).length);
+    const [topId, inf] = sortedInf[0];
+    const vt = inf.valid_toks || [];
+    chosen = {id: topId, effort: inf.effort, m_valid: inf.m, valid_toks: vt, win_tok: vt[0], prompt_preview: `Live in-flight: ${inf.phase} (m=${inf.m}/${inf.m_target}, rollouts=${inf.rollouts}) · Click any In-Flight card above to switch.`};
+  }
+  if (!chosen && isRetPhase && (d.ret_toks || []).length) {
+    const sorted = [...d.ret_toks].sort((a,b) => a - b);
+    chosen = {
+      id: "Phase 1 · Stock Thinking Retention",
+      effort: "50/75",
+      m_valid: sorted.length,
+      valid_toks: sorted,
+      win_tok: sorted[0],
+      med_tok: d.ret_med_tok,
+      prompt_preview: `Live length distribution of ${sorted.length} / ${d.ret_target} pure Stock T=1 thinking retention traces (e=50 & e=75). Min: ${sorted[0]}t · Median: ${d.ret_med_tok}t · Max: ${sorted[sorted.length-1]}t.`
+    };
+  }
   if (chosen) {
-    document.getElementById("hist-title").textContent = `Histogram · ${chosen.id} (e=${chosen.effort}, m=${chosen.m_valid})`;
-    document.getElementById("hist-sub").textContent = chosen.compression ? `Winner ${chosen.win_tok}t vs Med ${chosen.med_tok}t (-${Math.round((1-chosen.compression)*100)}%)` : "Live partial distribution";
+    document.getElementById("hist-title").textContent = `Histogram · ${chosen.id} (e=${chosen.effort}, n=${chosen.m_valid})`;
+    document.getElementById("hist-sub").textContent = chosen.compression ? `Winner ${chosen.win_tok}t vs Med ${chosen.med_tok}t (-${Math.round((1-chosen.compression)*100)}%)` : (isRetPhase ? `Live Phase 1 retention lengths` : "Live partial distribution");
     document.getElementById("prompt-preview").textContent = chosen.prompt_preview || "";
     drawHistogram(chosen);
   }
