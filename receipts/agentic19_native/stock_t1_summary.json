@@ -1,0 +1,23 @@
+{
+  "arm": "stock_t1_native_dsml",
+  "benchmark": "agentic19_native_dsml",
+  "model": "deepseek-v4.1-flash",
+  "effort": 75,
+  "n": 19,
+  "pass": 16,
+  "pass_at_1": 0.8421,
+  "pass_pct": 84.2,
+  "public_pass": 18,
+  "finished_cleanly": 14,
+  "mean_turns": 9.32,
+  "total_tool_calls": 211,
+  "total_tool_errors": 3,
+  "tool_call_validity_rate": 0.986,
+  "calls_per_turn": 1.19,
+  "total_tokens": 210568,
+  "mean_tokens": 11082.5,
+  "median_tokens": 10208,
+  "batch_wall_s": 1344.2,
+  "effective_batch_tok_per_s": 156.6,
+  "single_turn_equiv_tok_per_s": 21.9
+}
