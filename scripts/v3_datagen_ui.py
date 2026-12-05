@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """v3 Order-Statistics Data-Gen Monitor UI (http://127.0.0.1:8767/).
 
-Live dark-mode dashboard inspecting `./v3_traces/`:
+Live dark-mode dashboard inspecting `<LOOP_WORK_DIR>/v3_traces/`:
   - Live progress, ETA, rolling problems/hr, Stock Thinking retention count, effort mix
-  - Overall Median vs Bottom-5% Winner compression scatter plot
-  - Currently In-Flight questions with live `m / 25` valid pass progress & live histogram
-  - Clickable per-question table with SVG empirical length histogram (`valid_toks`, Winner L_(1), Median, P10, Wilks quantile)
+  - Overall Median vs Bottom-5% Winner compression scatter plot (cross-filtered by Source/Effort!)
+  - Currently In-Flight questions with live `m / 20` valid pass progress & live histogram
+  - Filterable, sortable per-question table (Source dropdown, Effort filter, Search) with SVG empirical length histogram
 
 License: MIT.
 """
@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-WORK = Path(os.environ.get("LOOP_WORK_DIR", ".")).resolve()
+WORK = Path(os.environ.get("LOOP_WORK_DIR", str(Path(__file__).resolve().parent.parent)))
 TRACE_DIR = WORK / "v3_traces"
 PORT = int(os.environ.get("V3_UI_PORT", "8767"))
 
@@ -184,6 +184,10 @@ def _build_snapshot() -> dict[str, Any]:
     cf_rows = _read_jsonl(TRACE_DIR / "v3_codeforces_stdin_verified.jsonl")
     cf_dpo = _read_jsonl(TRACE_DIR / "v3_codeforces_stdin_dpo.jsonl")
     repo_rows = _read_jsonl(TRACE_DIR / "v3_multifile_repo_agents.jsonl")
+    dsh_hermes_rows = _read_jsonl(TRACE_DIR / "v3_dsh_hermes_agents.jsonl")
+    dsh_hermes_dpo = _read_jsonl(TRACE_DIR / "v3_dsh_hermes_dpo_pairs.jsonl")
+    sys_extra_rows = _read_jsonl(TRACE_DIR / "v3_systems_extra_verified.jsonl")
+    sys_extra_dpo = _read_jsonl(TRACE_DIR / "v3_systems_extra_dpo.jsonl")
     odmh_rows = _read_jsonl(TRACE_DIR / "v3_onpolicy_direct_multihop.jsonl")
     odmh_dpo = _read_jsonl(TRACE_DIR / "v3_onpolicy_direct_multihop_dpo.jsonl")
     hdmh_rows = _read_jsonl(TRACE_DIR / "v3_hard_direct_multihop.jsonl")
@@ -302,13 +306,81 @@ def _build_snapshot() -> dict[str, Any]:
             "prompt_preview": str(msgs[0].get("content") or "")[:360] if msgs else "",
         })
 
+    for r in dsh_hermes_rows:
+        wt = int(r.get("completion_tokens") or 0)
+        mt = int(r.get("median_pass_tok") or wt)
+        mxt = int(r.get("max_pass_tok") or mt)
+        mv = int(r.get("rollouts_passed") or 1)
+        nt = int(r.get("rollouts_tried") or mv)
+        msgs = r.get("messages") or []
+        thk_ch = sum(len(m.get("reasoning_content") or "") for m in msgs if m.get("role") == "assistant")
+        tc_ch = sum(len(json.dumps(m.get("tool_calls") or [])) for m in msgs if m.get("role") == "assistant")
+        cnt_ch = sum(len(m.get("content") or "") for m in msgs if m.get("role") == "assistant")
+        tot_ch = max(1, thk_ch + tc_ch + cnt_ch)
+        user_txt = next((str(m.get("content") or "") for m in msgs if m.get("role") == "user"), "")
+        hdr = (
+            f"[{r.get('harness','?').upper()} | {r.get('domain','?')} | {r.get('turns',0)} turns, "
+            f"{r.get('parallel_batches',0)} par batches, {r.get('total_tool_calls',0)} tool calls, "
+            f"err={r.get('tool_errors',0)}, think={round(100*thk_ch/tot_ch)}% / tools={round(100*tc_ch/tot_ch)}%]\n"
+        )
+        items.append({
+            "id": r.get("id", "dh"),
+            "source": str(r.get("source") or f"v3_{r.get('harness','dsh')}_agent"),
+            "effort": int(r.get("effort") or 75),
+            "track": str(r.get("track") or "clean"),
+            "probes": f"{r.get('turns',0)}t {r.get('parallel_batches',0)}par {r.get('total_tool_calls',0)}tc err={r.get('tool_errors',0)}",
+            "m_valid": mv,
+            "rollouts": nt,
+            "pass_rate": mv / max(1, nt),
+            "win_tok": wt,
+            "p10_tok": wt,
+            "med_tok": mt,
+            "iqr_tok": max(0, mxt - wt),
+            "compression": wt / max(1, mt),
+            "est_q": 1.0 / (mv + 1),
+            "p_bot5": 0.0,
+            "valid_toks": [wt, mt, mxt] if mv >= 2 else [wt],
+            "verify": f"{r.get('harness','dsh')}_hidden_asserts",
+            "finished_at": "",
+            "prompt_preview": (hdr + user_txt)[:420],
+        })
+
+    for r in sys_extra_rows:
+        wt = int(r.get("completion_tokens") or 0)
+        mt = int(r.get("median_passing_tokens") or wt)
+        mxt = int(r.get("max_passing_tokens") or mt)
+        mv = int(r.get("rollouts_passed") or 1)
+        nt = int(r.get("rollouts_tried") or mv)
+        msgs = r.get("messages") or []
+        items.append({
+            "id": r.get("id", "sys"),
+            "source": str(r.get("source") or "v3_systems_extra"),
+            "effort": int(r.get("effort") or 75),
+            "track": "systems_wilks",
+            "probes": str(r.get("source") or "systems"),
+            "m_valid": mv,
+            "rollouts": nt,
+            "pass_rate": mv / max(1, nt),
+            "win_tok": wt,
+            "p10_tok": wt,
+            "med_tok": mt,
+            "iqr_tok": max(0, mxt - wt),
+            "compression": wt / max(1, mt),
+            "est_q": 1.0 / (mv + 1),
+            "p_bot5": 0.0,
+            "valid_toks": [wt, mt, mxt] if mv >= 2 else [wt],
+            "verify": "compiler_tests",
+            "finished_at": "",
+            "prompt_preview": str(msgs[0].get("content") or "")[:360] if msgs else "",
+        })
+
     ring1_m = _scrape_ring_metrics(18091)
     ring2_m = _scrape_ring_metrics(18092)
 
     merged_inflight: dict[str, Any] = {}
     for k, v in (live.get("in_flight") or {}).items():
         merged_inflight[f"[R1] {k}"] = dict(v)
-    for st_file in ("repo_live_status.json", "hard_direct_live_status.json", "cf_live_status.json"):
+    for st_file in ("repo_live_status.json", "hard_direct_live_status.json", "cf_live_status.json", "dsh_hermes_live_status.json"):
         sp = TRACE_DIR / st_file
         if sp.is_file():
             try:
@@ -318,15 +390,15 @@ def _build_snapshot() -> dict[str, Any]:
                         merged_inflight[k] = dict(v)
             except Exception:
                 pass
-    if ring2_m.get("ok") and ring2_m.get("running", 0) > 0 and not any("cf_" in k for k in merged_inflight):
-        merged_inflight["[R2] Codeforces Hard stdin/stdout (active)"] = {
-            "kind": "codeforces",
+    if ring2_m.get("ok") and ring2_m.get("running", 0) > 0 and not any("dsh" in k.lower() or "hermes" in k.lower() for k in merged_inflight):
+        merged_inflight["[R2] DSH + Hermes Agents m=12 (active)"] = {
+            "kind": "dsh_hermes_agent",
             "effort": 75,
-            "phase": f"sampling m=10 ({len(cf_rows)}/80 done · {ring2_m.get('running',0)}/16 R2 slots)",
-            "m": len(cf_rows),
-            "m_target": 80,
+            "phase": f"sampling m=12 ({len(dsh_hermes_rows)}/52 done · {ring2_m.get('running',0)}/16 R2 slots)",
+            "m": len(dsh_hermes_rows),
+            "m_target": 52,
             "rollouts": ring2_m.get("running", 0),
-            "valid_toks": [int(r.get("completion_tokens") or 0) for r in cf_rows[-10:] if r.get("completion_tokens")],
+            "valid_toks": [int(r.get("completion_tokens") or 0) for r in dsh_hermes_rows[-12:] if r.get("completion_tokens")],
         }
 
     return {
@@ -362,12 +434,13 @@ def _build_snapshot() -> dict[str, Any]:
         "macdaddy": {
             "ring1": ring1_m,
             "ring2": ring2_m,
+            "dsh_hermes_kept": len(dsh_hermes_rows), "dsh_hermes_target": 52, "dsh_hermes_dpo": len(dsh_hermes_dpo),
             "cf_kept": len(cf_rows), "cf_target": 80, "cf_dpo": len(cf_dpo),
             "repo_kept": len(repo_rows), "repo_target": 24,
             "odmh_kept": len(odmh_rows), "odmh_target": 48, "odmh_dpo": len(odmh_dpo),
             "hdmh_kept": len(hdmh_rows), "hdmh_target": 32, "hdmh_dpo": len(hdmh_dpo),
             "long_kept": len(long_rows), "long_target": 18,
-            "dpo_total": len(dpo_main) + len(cf_dpo) + len(odmh_dpo) + len(hdmh_dpo),
+            "dpo_total": len(dpo_main) + len(cf_dpo) + len(odmh_dpo) + len(hdmh_dpo) + len(dsh_hermes_dpo) + len(sys_extra_dpo),
         },
     }
 
@@ -428,6 +501,19 @@ HTML = r"""<!doctype html>
   .e25 { background: rgba(63,185,80,0.2); color: #56d364; }
   .e50 { background: rgba(88,166,255,0.2); color: #79c0ff; }
   .e75 { background: rgba(188,140,255,0.2); color: #d2a8ff; }
+  .eDir { background: rgba(210,153,34,0.22); color: #f2cc60; }
+  .filter-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+  .filter-bar label { font-size: 11px; color: var(--muted); font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
+  .filter-bar select, .filter-bar input {
+    background: #0d121c; color: var(--fg); border: 1px solid var(--border); border-radius: 7px;
+    padding: 5px 9px; font-size: 12px; outline: none;
+  }
+  .filter-bar select:focus, .filter-bar input:focus { border-color: var(--accent); }
+  .filter-bar button {
+    background: var(--card2); color: var(--accent); border: 1px solid var(--border); border-radius: 7px;
+    padding: 5px 10px; font-size: 11px; font-weight: 700; cursor: pointer;
+  }
+  .filter-bar button:hover { border-color: var(--accent); background: #1c273b; }
   svg { width: 100%; height: auto; display: block; }
   .preview { background: #080b11; border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px;
              font-family: ui-monospace, Menlo, monospace; font-size: 11px; color: #9fb1cc; white-space: pre-wrap; max-height: 110px; overflow-y: auto; margin-top: 8px; }
@@ -488,6 +574,26 @@ HTML = r"""<!doctype html>
 
   <div class="card">
     <h2><span>Completed Certified Questions (Click any column header to sort · Click row for Histogram)</span><span id="tbl-cnt">0 rows</span></h2>
+    <div class="filter-bar">
+      <label>Source
+        <select id="source-filter" onchange="onFilterChange()">
+          <option value="__ALL__">All Sources</option>
+        </select>
+      </label>
+      <label>Effort
+        <select id="effort-filter" onchange="onFilterChange()">
+          <option value="__ALL__">All Efforts</option>
+          <option value="75">e=75 (Native High)</option>
+          <option value="50">e=50 (Legacy)</option>
+          <option value="Dir">Direct (No Think)</option>
+        </select>
+      </label>
+      <label>Search
+        <input id="search-filter" type="text" placeholder="Filter ID, source, probes..." oninput="onFilterChange()" style="min-width:210px;">
+      </label>
+      <button id="reset-filters" onclick="resetFilters()" style="display:none;">Reset Filters</button>
+      <span id="filter-summary" style="font-size:11px;color:var(--cyan);margin-left:auto;"></span>
+    </div>
     <div style="overflow-x:auto;max-height:440px;overflow-y:auto;">
       <table>
         <thead>
@@ -516,6 +622,84 @@ let selectedId = null;
 let lastData = null;
 let sortKey = "newest";
 let sortDir = -1; // -1 = desc, +1 = asc
+let sourceFilter = "__ALL__";
+let effortFilter = "__ALL__";
+let searchFilter = "";
+
+const AGENTIC_SOURCES = new Set(["v3_dsh_agent", "v3_hermes_agent", "v3_multifile_repo_agent"]);
+
+function onFilterChange() {
+  const sf = document.getElementById("source-filter");
+  const ef = document.getElementById("effort-filter");
+  const qf = document.getElementById("search-filter");
+  if (sf) sourceFilter = sf.value;
+  if (ef) effortFilter = ef.value;
+  if (qf) searchFilter = (qf.value || "").trim().toLowerCase();
+  if (lastData) render(lastData);
+}
+
+function resetFilters() {
+  sourceFilter = "__ALL__";
+  effortFilter = "__ALL__";
+  searchFilter = "";
+  const sf = document.getElementById("source-filter");
+  const ef = document.getElementById("effort-filter");
+  const qf = document.getElementById("search-filter");
+  if (sf) sf.value = "__ALL__";
+  if (ef) ef.value = "__ALL__";
+  if (qf) qf.value = "";
+  if (lastData) render(lastData);
+}
+
+function syncSourceDropdown(items) {
+  const sf = document.getElementById("source-filter");
+  if (!sf) return;
+  const counts = {};
+  let agenticCount = 0;
+  for (const it of items) {
+    const s = it.source || "unknown";
+    counts[s] = (counts[s] || 0) + 1;
+    if (AGENTIC_SOURCES.has(s)) agenticCount++;
+  }
+  const sources = Object.keys(counts).sort();
+  const sig = items.length + "|" + sources.map(s => s + ":" + counts[s]).join(",");
+  if (sf.dataset.sig === sig) {
+    if (sf.value !== sourceFilter) sf.value = sourceFilter;
+    return;
+  }
+  sf.dataset.sig = sig;
+  let opts = `<option value="__ALL__">All Sources (${items.length})</option>`;
+  if (agenticCount > 0) {
+    opts += `<option value="__AGENTIC__">★ All Agentic: DSH + Hermes + Repo (${agenticCount})</option>`;
+  }
+  for (const s of sources) {
+    const lbl = s.replace(/^v3_/, "");
+    opts += `<option value="${s}">${lbl} (${counts[s]})</option>`;
+  }
+  sf.innerHTML = opts;
+  if (sourceFilter !== "__ALL__" && sourceFilter !== "__AGENTIC__" && !counts[sourceFilter]) {
+    sourceFilter = "__ALL__";
+  }
+  sf.value = sourceFilter;
+}
+
+function getFilteredItems(items) {
+  return items.filter(it => {
+    if (sourceFilter === "__AGENTIC__") {
+      if (!AGENTIC_SOURCES.has(it.source)) return false;
+    } else if (sourceFilter !== "__ALL__" && it.source !== sourceFilter) {
+      return false;
+    }
+    if (effortFilter !== "__ALL__" && String(it.effort) !== effortFilter) {
+      return false;
+    }
+    if (searchFilter) {
+      const hay = `${it.id} ${it.source} ${it.probes || ""} ${it.track || ""}`.toLowerCase();
+      if (!hay.includes(searchFilter)) return false;
+    }
+    return true;
+  });
+}
 
 function setSort(k) {
   if (sortKey === k) {
@@ -693,11 +877,11 @@ function render(d) {
   document.getElementById("md-rings").textContent =
     `Ring 1 (:18091) ${r1.running ?? 0}/16 run (${r1.waiting ?? 0} wait · ${r1.kv_pct ?? 0}% KV)  |  Ring 2 (:18092) ${r2.running ?? 0}/16 run (${r2.waiting ?? 0} wait · ${r2.kv_pct ?? 0}% KV · ${((r2.gen_tok||0)/1000).toFixed(0)}k gen tok)`;
   document.getElementById("md-kpis").innerHTML = `
-    <div class="kpi"><div class="k">Ring 1 · C11/C++20/Rust/TS/LC</div><div class="v" style="color:var(--accent);">${d.kept} / ${d.target_kept}</div><div class="s">Wilks m=20 · conc=14/16</div></div>
-    <div class="kpi"><div class="k">Ring 2 · Codeforces stdin/stdout</div><div class="v" style="color:var(--purple);">${md.cf_kept ?? 0} / ${md.cf_target ?? 80}</div><div class="s">Wilks+ m=10 · conc=10 · ${md.cf_dpo ?? 0} DPO</div></div>
+    <div class="kpi"><div class="k">Ring 1 · C11/C++20/Rust/TS/LC</div><div class="v" style="color:var(--accent);">${d.kept} / ${d.target_kept}</div><div class="s">Wilks m=20 · pure e=75 · conc=10/16</div></div>
+    <div class="kpi"><div class="k">Ring 2 · DSH + Hermes Agents</div><div class="v" style="color:var(--green);">${md.dsh_hermes_kept ?? 0} / ${md.dsh_hermes_target ?? 52}</div><div class="s">Wilks m=12 · 0 err · ${md.dsh_hermes_dpo ?? 0} DPO</div></div>
+    <div class="kpi"><div class="k">Ring 2 · Codeforces stdin/stdout</div><div class="v" style="color:var(--purple);">${md.cf_kept ?? 0} / ${md.cf_target ?? 80}</div><div class="s">Wilks+ m=10 · ${md.cf_dpo ?? 0} DPO</div></div>
     <div class="kpi"><div class="k">Ring 2 · Multi-File Repo Agents</div><div class="v" style="color:var(--green);">${md.repo_kept ?? 0} / ${md.repo_target ?? 24}</div><div class="s">DONE · 0 tool err · 0 Agentic19 overlap</div></div>
-    <div class="kpi"><div class="k">Ring 2 · Hard Direct (10–15 hop)</div><div class="v" style="color:var(--cyan);">${md.hdmh_kept ?? 0} / ${md.hdmh_target ?? 32}</div><div class="s">conc=4 · +${md.odmh_kept ?? 48} base · ${(md.odmh_dpo ?? 0)+(md.hdmh_dpo ?? 0)} DPO</div></div>
-    <div class="kpi"><div class="k">Long-Chain 14k–28k &amp; Total DPO</div><div class="v" style="color:var(--amber);">${md.long_kept ?? 0} / ${md.long_target ?? 18}</div><div class="s">Queued · Total DPO pairs: <b>${md.dpo_total ?? 0}</b></div></div>
+    <div class="kpi"><div class="k">Direct Multi-Hop &amp; Total DPO</div><div class="v" style="color:var(--cyan);">${(md.hdmh_kept ?? 0) + (md.odmh_kept ?? 0)} / 80</div><div class="s">Total DPO pairs: <b>${md.dpo_total ?? 0}</b></div></div>
   `;
 
   const ifEntries = Object.entries(d.in_flight || {});
@@ -713,6 +897,25 @@ function render(d) {
       <div class="prog-wrap" style="height:5px;margin-top:6px;"><div class="prog-bar" style="width:${ipct}%;"></div></div>
     </div>`;
   }).join("") : `<div style="color:var(--muted);font-size:12px;">${isRetPhase ? `Phase 1 active on BOTH DGX Spark rings via StarGate (${d.ret_kept} / ${d.ret_target} Stock Thinking retention rows complete). Live m/25 hard order-statistics cards will automatically populate here in ~${d.ret_eta_min || 3} min!` : "No active problems in flight."}</div>`;
+
+  syncSourceDropdown(d.items);
+  const filteredItems = getFilteredItems(d.items);
+  const isFiltered = (sourceFilter !== "__ALL__" || effortFilter !== "__ALL__" || searchFilter !== "");
+  const resetBtn = document.getElementById("reset-filters");
+  if (resetBtn) resetBtn.style.display = isFiltered ? "inline-block" : "none";
+  const fsum = document.getElementById("filter-summary");
+  if (fsum) {
+    if (isFiltered && filteredItems.length) {
+      const avgWin = Math.round(filteredItems.reduce((a, b) => a + (b.win_tok || 0), 0) / filteredItems.length);
+      const avgMed = Math.round(filteredItems.reduce((a, b) => a + (b.med_tok || 0), 0) / filteredItems.length);
+      const cutPct = avgMed > 0 ? Math.round((1 - avgWin / avgMed) * 100) : 0;
+      fsum.textContent = `Filtered slice: ${filteredItems.length} rows · Avg Win ${avgWin}t vs Med ${avgMed}t (-${cutPct}%)`;
+    } else if (isFiltered) {
+      fsum.textContent = `No rows match current filter`;
+    } else {
+      fsum.textContent = "";
+    }
+  }
 
   if (isRetPhase && (d.ret_items || []).length) {
     document.getElementById("tbl-cnt").textContent = `${d.ret_kept} / ${d.ret_target} retention rows (Phase 1)`;
@@ -734,7 +937,7 @@ function render(d) {
       const el = document.getElementById("s-" + k);
       if (el) el.textContent = (sortKey === k) ? (sortDir < 0 ? "▼" : "▲") : "";
     }
-    const enriched = d.items.map((it, idx) => ({
+    const enriched = filteredItems.map((it, idx) => ({
       ...it,
       _idx: idx,
       err_rate: Math.max(0, 1 - (it.m_valid / Math.max(1, it.rollouts))),
@@ -745,38 +948,42 @@ function render(d) {
       if (sortKey === "source") return sortDir * a.source.localeCompare(b.source);
       return sortDir * ((a[sortKey] ?? 0) - (b[sortKey] ?? 0));
     });
-    document.getElementById("tbl-cnt").textContent = `${d.items.length} certified`;
+    document.getElementById("tbl-cnt").textContent = isFiltered
+      ? `${filteredItems.length} / ${d.items.length} certified (filtered)`
+      : `${d.items.length} certified`;
     document.getElementById("tbody").innerHTML = enriched.map(it => {
       const errPct = Math.round(it.err_rate * 100);
       const errCol = errPct >= 50 ? "#f85149" : (errPct >= 20 ? "#d29922" : "var(--muted)");
+      const effLabel = it.effort === "Dir" ? "Dir" : `e=${it.effort}`;
       return `
       <tr class="row ${selectedId === it.id ? "sel" : ""}" onclick="selectItem('${it.id}')">
         <td><code>${it.id}</code></td>
-        <td>${it.source.replace("v3_", "")}</td>
-        <td><span class="badge e${it.effort}">e=${it.effort}</span></td>
+        <td>${it.source.replace(/^v3_/, "")}</td>
+        <td><span class="badge e${it.effort}">${effLabel}</span></td>
         <td class="num" style="color:${errCol};font-weight:700;">${errPct}%</td>
         <td class="num">${it.m_valid} / ${it.rollouts}</td>
         <td class="num" style="color:var(--green);font-weight:700;">${it.win_tok}t</td>
         <td class="num">${it.med_tok}t</td>
         <td class="num">${it.iqr_tok}t</td>
-        <td class="num" style="color:var(--cyan);font-weight:700;">-${Math.round(it.cut * 100)}%</td>
+        <td class="num" style="color:var(--cyan);font-weight:700;">${it.cut >= 0 ? "-" : "+"}${Math.abs(Math.round(it.cut * 100))}%</td>
         <td class="num">${(it.est_q * 100).toFixed(1)}%</td>
         <td style="color:var(--muted);font-size:11px;">${it.probes}</td>
       </tr>`;
     }).join("");
   }
 
-  drawScatter(d.items);
-  drawCompDist(d.items);
+  drawScatter(filteredItems);
+  drawCompDist(filteredItems);
 
   let chosen = null;
   if (selectedId) {
-    chosen = d.items.find(x => x.id === selectedId);
+    chosen = filteredItems.find(x => x.id === selectedId) || d.items.find(x => x.id === selectedId);
     if (!chosen && d.in_flight && d.in_flight[selectedId]) {
       const inf = d.in_flight[selectedId];
       chosen = {id: selectedId, effort: inf.effort, m_valid: inf.m, valid_toks: inf.valid_toks || [], win_tok: (inf.valid_toks||[])[0], prompt_preview: `Live in-flight: ${inf.phase} (m=${inf.m}/${inf.m_target}, rollouts=${inf.rollouts})`};
     }
   }
+  if (!chosen && filteredItems.length) chosen = filteredItems[0];
   if (!chosen && d.items.length) chosen = d.items[0];
   if (!chosen && !isRetPhase && ifEntries.length) {
     const sortedInf = [...ifEntries].sort((a,b) => (b[1].valid_toks||[]).length - (a[1].valid_toks||[]).length);
