@@ -346,31 +346,36 @@ def _build_snapshot() -> dict[str, Any]:
         })
 
     for r in sys_extra_rows:
-        wt = int(r.get("completion_tokens") or 0)
-        mt = int(r.get("median_passing_tokens") or wt)
-        mxt = int(r.get("max_passing_tokens") or mt)
-        mv = int(r.get("rollouts_passed") or 1)
-        nt = int(r.get("rollouts_tried") or mv)
+        meta = r.get("meta") or {}
+        vtoks = [int(x) for x in (meta.get("valid_toks") or r.get("valid_toks") or []) if int(x) > 0]
+        wt = int(r.get("completion_tokens") or meta.get("completion_tokens") or (min(vtoks) if vtoks else 0))
+        mt = int(r.get("median_passing_tokens") or meta.get("median_tok") or (round(statistics.median(vtoks)) if vtoks else wt))
+        mxt = int(r.get("max_passing_tokens") or (max(vtoks) if vtoks else mt))
+        mv = int(r.get("rollouts_passed") or meta.get("m_valid") or len(vtoks) or 1)
+        nt = int(r.get("rollouts_tried") or meta.get("rollouts_tried") or mv)
+        if not vtoks and wt > 0:
+            vtoks = [wt, mt, mxt] if mv >= 2 else [wt]
         msgs = r.get("messages") or []
+        iqr_v = (int(sorted(vtoks)[int(0.75 * (len(vtoks) - 1))]) - int(sorted(vtoks)[int(0.25 * (len(vtoks) - 1))])) if len(vtoks) >= 4 else max(0, mxt - wt)
         items.append({
             "id": r.get("id", "sys"),
             "source": str(r.get("source") or "v3_systems_extra"),
             "effort": int(r.get("effort") or 75),
             "track": "systems_wilks",
-            "probes": str(r.get("source") or "systems"),
+            "probes": f"{meta.get('lang','sys')} ({meta.get('verify','ok')})",
             "m_valid": mv,
             "rollouts": nt,
             "pass_rate": mv / max(1, nt),
             "win_tok": wt,
             "p10_tok": wt,
             "med_tok": mt,
-            "iqr_tok": max(0, mxt - wt),
-            "compression": wt / max(1, mt),
+            "iqr_tok": iqr_v,
+            "compression": (wt / mt) if mt > 0 else 1.0,
             "est_q": 1.0 / (mv + 1),
             "p_bot5": 0.0,
-            "valid_toks": [wt, mt, mxt] if mv >= 2 else [wt],
+            "valid_toks": vtoks,
             "verify": "compiler_tests",
-            "finished_at": "",
+            "finished_at": str(meta.get("finished_at") or ""),
             "prompt_preview": str(msgs[0].get("content") or "")[:360] if msgs else "",
         })
 
