@@ -32,7 +32,7 @@ from typing import Any
 import numpy as np
 
 WORK = Path(".")
-TRAINER_SRC = Path("./mlx-stq-trainer/src")
+TRAINER_SRC = Path("../mlx-stq-trainer/src")
 sys.path.insert(0, str(TRAINER_SRC))
 
 from exl3_mlx import dsv41_turns as DT  # noqa: E402
@@ -164,7 +164,11 @@ def _encode_single_turn(
         eff = r.get("effort")
         if eff is None:
             eff = (r.get("meta") or {}).get("effort")
-        eff = int(eff) if eff is not None else 75
+        if eff is None:
+            if drop_counter is not None:
+                drop_counter["missing_effort_blocked"] += 1
+            return None
+        eff = int(eff)
         if allowed_efforts and eff not in allowed_efforts:
             if drop_counter is not None:
                 drop_counter[f"effort_{eff}_blocked"] += 1
@@ -194,6 +198,28 @@ def _row_hex(r: dict[str, Any]) -> str:
     return np.asarray(r["input_ids"][:-1], "<i8").tobytes().hex()
 
 
+def _prompt_keys(r: dict[str, Any], enc: Encoder) -> set[str]:
+    """Prompt-level identity keys to prevent re-rolled prompt twins across train/val or prior-train/golden-val."""
+    ls = int(r["loss_start"])
+    keys = {f"pfx:{np.asarray(r['input_ids'][:ls], '<i8').tobytes().hex()}"}
+    txt = re.sub(r"\s+", " ", enc.tok.decode(r["input_ids"][:ls])).strip().lower()
+    for sep in ("<｜user｜>", "<|user|>"):
+        if sep in txt:
+            txt = txt.split(sep, 1)[1]
+    for sep in ("<｜assistant｜>", "<|assistant|>"):
+        if sep in txt:
+            txt = txt.split(sep, 1)[0]
+    if len(txt) >= 24:
+        keys.add(f"utxt:{hashlib.sha256(txt.encode('utf-8')).hexdigest()}")
+    sid = str(r.get("src_id") or "").strip().lower()
+    if sid:
+        keys.add(f"sid:{sid}")
+        slug = _extract_lc_slug(sid)
+        if slug:
+            keys.add(f"lc:{slug}")
+    return keys
+
+
 def _row_sup_len(r: dict[str, Any]) -> int:
     if r.get("loss_mask") is not None:
         return int(sum(1 for x in r["loss_mask"][r["loss_start"]:] if x))
@@ -221,10 +247,14 @@ def main() -> None:
     ap.add_argument("--stock-ret", default=str(WORK / "v3_traces" / "v3_stock_thinking_ret.jsonl"))
     ap.add_argument("--v2-clean", default=str(WORK / "loopdata_v2" / "rows.clean.jsonl"))
     ap.add_argument("--n-hard", type=int, default=600)
-    ap.add_argument("--n-direct-multihop", type=int, default=48)
+    ap.add_argument("--n-lc-hard", type=int, default=180, help="Sub-cap on v3_leetcode_hard inside --hard-traces so scarce Math/Systems are never crowded out (0 = unlimited)")
+    ap.add_argument("--n-direct-multihop", type=int, default=24)
+    ap.add_argument("--n-hard-direct-multihop", type=int, default=24)
     ap.add_argument("--n-stateful-direct", type=int, default=24)
     ap.add_argument("--n-stateful-think", type=int, default=0, help="Deprecated (legacy e=50); default 0 per Standing Rule")
-    ap.add_argument("--n-agent", type=int, default=120)
+    ap.add_argument("--n-agent", type=int, default=104)
+    ap.add_argument("--dpo-pairs-for-swap", default=str(WORK / "v3_traces" / "v3_dpo_pairs.jsonl"),
+                    help="Optional single-turn DPO sidecar for safe difficulty-adaptive swap on ultra-hard underthought rows")
     ap.add_argument("--n-direct-ret", type=int, default=90)
     ap.add_argument("--n-stock-ret", type=int, default=60)
     ap.add_argument("--n-classic-lit", type=int, default=30)
@@ -260,15 +290,58 @@ def main() -> None:
     used_lc_slugs: set[str] = set()
     used_src_ids: set[str] = set()
 
+    # Optional safe difficulty-adaptive lookup (swap L_(1) -> rejected_long_pass ONLY when wpr < 0.25, rc < 300t, rlp <= 2200t)
+    dpo_swap_map: dict[str, dict[str, Any]] = {}
+    if args.dpo_pairs_for_swap and Path(args.dpo_pairs_for_swap).is_file():
+        for dp in _read_jsonl(Path(args.dpo_pairs_for_swap)):
+            rlp = dp.get("rejected_long_pass")
+            pid = str(dp.get("id") or "")
+            if pid and isinstance(rlp, dict) and str(rlp.get("content") or "").strip() and str(rlp.get("reasoning_content") or "").strip():
+                dpo_swap_map[pid] = rlp
+
     # 1. Wilks bottom-5% hard traces (sup, think, authentic e=75: LC Hard + Math + C11 + C++20 + Rust + TS + GameDev/LongCtx)
     hard_raw = _read_jsonl(Path(args.hard_traces))
     rng.shuffle(hard_raw)
+    # Prioritize scarce non-LC packs first so --n-hard / --n-lc-hard never drops Math or Systems!
+    hard_raw.sort(key=lambda r: 1 if "leetcode" in str(r.get("source", "")).lower() else 0)
     n_hard = 0
+    n_lc_kept = 0
+    src_sub_counts: Counter = Counter()
+    swapped_ids: list[str] = []
     for r in hard_raw:
         if n_hard >= args.n_hard:
             break
+        src_tag = str(r.get("source", "v3_hard"))
+        is_lc = "leetcode" in src_tag.lower()
+        if is_lc and args.n_lc_hard > 0 and n_lc_kept >= args.n_lc_hard:
+            stats["dropped"]["lc_hard_subcap"] += 1
+            continue
+        if src_tag == "v3_gamedev_perf_spatial" and src_sub_counts[src_tag] >= 2:
+            stats["dropped"]["gamedev_template_cap"] += 1
+            continue
+        r_use = r
+        meta = r.get("meta") or {}
+        wpr = float(meta.get("win_pass_rate") or meta.get("pass_rate") or 1.0)
+        rid = str(r.get("id") or "")
+        if wpr < 0.25 and rid in dpo_swap_map:
+            asst_orig = next((m for m in (r.get("messages") or []) if m.get("role") == "assistant"), {})
+            rc_orig = str(asst_orig.get("reasoning_content") or "")
+            if len(enc.tok.encode(rc_orig)) < 300:
+                rlp = dpo_swap_map[rid]
+                cand_r = dict(r, messages=[
+                    next(m for m in r["messages"] if m.get("role") == "user"),
+                    {"role": "assistant", "content": rlp["content"], "reasoning_content": rlp["reasoning_content"]},
+                ])
+                cand_row = _encode_single_turn(
+                    enc, cand_r, kind="sup", source_tag=src_tag,
+                    max_tokens=args.max_tokens, min_sup_tokens=args.min_sup_tokens, preserve_think=True,
+                    allowed_efforts=sup_effs,
+                )
+                if cand_row is not None and _row_sup_len(cand_row) <= 2200:
+                    r_use = cand_r
+                    swapped_ids.append(rid)
         row = _encode_single_turn(
-            enc, r, kind="sup", source_tag=r.get("source", "v3_hard"),
+            enc, r_use, kind="sup", source_tag=src_tag,
             max_tokens=args.max_tokens, min_sup_tokens=args.min_sup_tokens, preserve_think=True,
             allowed_efforts=sup_effs, drop_counter=stats["dropped"],
         )
@@ -282,15 +355,18 @@ def main() -> None:
             used_src_ids.add(row["src_id"])
         rows.append(row)
         n_hard += 1
+        src_sub_counts[src_tag] += 1
+        if is_lc:
+            n_lc_kept += 1
     stats["by_bucket"]["v3_hard_wilks20"] = n_hard
+    stats["by_bucket"]["v3_hard_lc_subkept"] = n_lc_kept
+    stats["swapped_from_dpo_sidecar"] = swapped_ids
 
-    # 2. 100% On-Policy Concise Direct Multi-Hop (Wilks shortest-of-8 in thinking=False mode)
+    # 2. 100% On-Policy Concise Direct Multi-Hop (balanced evenly per template family!)
     odmh_raw = _read_jsonl(Path(args.onpolicy_direct_multihop))
     rng.shuffle(odmh_raw)
-    n_odmh = 0
+    odmh_by_fam: dict[str, list[dict[str, Any]]] = {}
     for r in odmh_raw:
-        if n_odmh >= args.n_direct_multihop:
-            break
         row = _encode_single_turn(
             enc, r, kind="sup", source_tag="v3_onpolicy_direct_multihop",
             max_tokens=args.max_tokens, min_sup_tokens=args.min_sup_tokens, preserve_think=False,
@@ -298,8 +374,15 @@ def main() -> None:
         if row is None:
             stats["dropped"]["onpolicy_direct_multihop"] += 1
             continue
-        rows.append(row)
-        n_odmh += 1
+        odmh_by_fam.setdefault(str(r.get("family") or "default"), []).append(row)
+    n_odmh = 0
+    if odmh_by_fam and args.n_direct_multihop > 0:
+        fams = sorted(odmh_by_fam)
+        while n_odmh < args.n_direct_multihop and any(odmh_by_fam[f] for f in fams):
+            for f in fams:
+                if odmh_by_fam[f] and n_odmh < args.n_direct_multihop:
+                    rows.append(odmh_by_fam[f].pop())
+                    n_odmh += 1
     stats["by_bucket"]["v3_onpolicy_direct_multihop"] = n_odmh
 
     # 3. Cleaned v2_stateful_opt (drop all 9 truncated/rambled IDs!)
@@ -396,6 +479,7 @@ def main() -> None:
         row = _encode_single_turn(
             enc, r, kind="sup", source_tag="v3_multi_fn_bug_repair",
             max_tokens=args.max_tokens, min_sup_tokens=args.min_sup_tokens, preserve_think=True,
+            allowed_efforts=sup_effs, drop_counter=stats["dropped"],
         )
         if row is None:
             stats["dropped"]["v3_bugfix"] += 1
@@ -414,7 +498,10 @@ def main() -> None:
             if not agent_path_str:
                 continue
             for r in _read_jsonl(Path(agent_path_str)):
-                eff_a = int(r.get("effort") or 75)
+                if r.get("effort") is None:
+                    stats["dropped"]["agent_missing_effort_blocked"] += 1
+                    continue
+                eff_a = int(r["effort"])
                 if sup_effs and eff_a not in sup_effs:
                     stats["dropped"][f"agent_effort_{eff_a}_blocked"] += 1
                     continue
@@ -442,10 +529,12 @@ def main() -> None:
                 stats["by_bucket"][src_tag] = stats["by_bucket"].get(src_tag, 0) + 1
         stats["by_bucket"]["v3_multifile_and_dsh_hermes_total"] = n_mfa
 
-    # 5d. Optional MacDaddy: Verified Hard Direct Multi-Hop (thinking=False, zero <think>)
-    if args.hard_direct_multihop:
-        n_hdmh = 0
-        for r in _read_jsonl(Path(args.hard_direct_multihop)):
+    # 5d. Optional MacDaddy: Verified Hard Direct Multi-Hop (thinking=False, zero <think>, balanced per family!)
+    if args.hard_direct_multihop and args.n_hard_direct_multihop > 0:
+        hdmh_raw = _read_jsonl(Path(args.hard_direct_multihop))
+        rng.shuffle(hdmh_raw)
+        hdmh_by_fam: dict[str, list[dict[str, Any]]] = {}
+        for r in hdmh_raw:
             row = _encode_single_turn(
                 enc, r, kind="sup", source_tag=str(r.get("source") or "v3_hard_direct_multihop"),
                 max_tokens=args.max_tokens, min_sup_tokens=args.min_sup_tokens, preserve_think=False,
@@ -453,8 +542,14 @@ def main() -> None:
             if row is None:
                 stats["dropped"]["hard_direct_multihop"] += 1
                 continue
-            rows.append(row)
-            n_hdmh += 1
+            hdmh_by_fam.setdefault(str(r.get("family") or "default"), []).append(row)
+        n_hdmh = 0
+        fams = sorted(hdmh_by_fam)
+        while n_hdmh < args.n_hard_direct_multihop and any(hdmh_by_fam[f] for f in fams):
+            for f in fams:
+                if hdmh_by_fam[f] and n_hdmh < args.n_hard_direct_multihop:
+                    rows.append(hdmh_by_fam[f].pop())
+                    n_hdmh += 1
         stats["by_bucket"]["v3_hard_direct_multihop"] = n_hdmh
 
     # 5e. Optional MacDaddy: Verified Apache-2.0 Codeforces Hard stdin/stdout (e=75 thinking)
@@ -503,7 +598,7 @@ def main() -> None:
             continue
         if r.get("effort") != 75 or r.get("origin") == "leetcode_agent_ring2":
             continue
-        if len(r["input_ids"]) - 1 > args.max_tokens or _row_sup_len(r) < args.min_sup_tokens:
+        if r.get("truncated") or len(r["input_ids"]) - 1 > args.max_tokens or _row_sup_len(r) < args.min_sup_tokens:
             continue
         slug = _extract_lc_slug(str(r.get("src_id", "")))
         if slug and slug in used_lc_slugs:
@@ -566,6 +661,12 @@ def main() -> None:
     for r in lit_raw:
         if len(chosen_lit) >= args.n_classic_lit:
             break
+        msgs = r.get("messages") or []
+        u = str(next((m.get("content") for m in msgs if m.get("role") == "user"), "") or "")
+        a = str(next((m.get("content") for m in msgs if m.get("role") == "assistant"), "") or "")
+        if not _is_clean_ret_text(u, a):
+            stats["dropped"]["classic_lit_hygiene"] += 1
+            continue
         row = _encode_single_turn(
             enc, r, kind="ret", source_tag="v3_classic_lit_ret",
             max_tokens=args.max_tokens, min_sup_tokens=args.min_sup_tokens, preserve_think=True,
@@ -581,25 +682,34 @@ def main() -> None:
     bad_eff = [r for r in sup_candidates if r.get("mode") == "think" and sup_effs and r.get("effort") not in sup_effs]
     assert not bad_eff, f"Standing rule violation: {len(bad_eff)} sup think rows outside allowed efforts {sup_effs}"
 
-    # Deduplicate sup candidates by exact input_ids hex
+    # Deduplicate sup candidates by BOTH exact input_ids hex AND prompt identity (preferring newer v3 rows over v2 twins!)
+    sup_candidates_ordered = sorted(
+        sup_candidates,
+        key=lambda r: 1 if str(r.get("src_id") or "").startswith("v2_") or str(r.get("source") or "").startswith("v2_") else 0,
+    )
     dedup_sup: list[dict[str, Any]] = []
     seen_sup_hx: set[str] = set()
-    for r in sup_candidates:
+    seen_sup_pkeys: set[str] = set()
+    for r in sup_candidates_ordered:
         hx = _row_hex(r)
-        if hx in seen_sup_hx:
-            stats["dropped"]["sup_exact_dup"] += 1
+        pks = _prompt_keys(r, enc)
+        if hx in seen_sup_hx or not pks.isdisjoint(seen_sup_pkeys):
+            stats["dropped"]["sup_exact_or_prompt_dup"] += 1
             continue
         seen_sup_hx.add(hx)
+        seen_sup_pkeys |= pks
         dedup_sup.append(r)
 
-    # Prior-train contamination exclusion set & cumulative epoch exposure map
+    # Prior-train contamination exclusion set (row_hex + prompt keys!) & cumulative epoch exposure map
     prior_train_hex: set[str] = set()
+    prior_train_pkeys: set[str] = set()
     for pstr in str(args.exclude_prior_train).split(","):
         pstr = pstr.strip()
         if pstr and Path(pstr).is_file():
             prows = [x for x in _read_jsonl(Path(pstr)) if x.get("kind", "sup") == "sup"]
             for x in prows[args.n_golden_val :]:
                 prior_train_hex.add(_row_hex(x))
+                prior_train_pkeys |= _prompt_keys(x, enc)
 
     prior_ep_by_hex: dict[str, float] = {}
     for rdir_s in str(args.prior_runs).split(","):
@@ -614,7 +724,6 @@ def main() -> None:
         rfiles = (meta.get("args") or {}).get("rows") or []
         val_n = int((meta.get("rows") or {}).get("val", 48))
         sup_n = max(1, int((meta.get("rows") or {}).get("sup", 1)))
-        # Determine actual completed steps from log.jsonl if available
         log_p = Path(rdir_s) / "log.jsonl"
         done_steps = int(cfg.get("steps", 0))
         if log_p.is_file():
@@ -629,36 +738,81 @@ def main() -> None:
                     hx = _row_hex(x)
                     prior_ep_by_hex[hx] = prior_ep_by_hex.get(hx, 0.0) + ep_delta
                     prior_train_hex.add(hx)
+                    prior_train_pkeys |= _prompt_keys(x, enc)
 
-    # Pin / load deterministic 48-row Golden Val Set at indices 0..47 (category-interleaved so val[::4][:12] is balanced!)
+    # Pin / load deterministic 48-row Golden Val Set in 12 explicit 4-row blocks so BOTH val[:48] AND probe12 = val[::4][:12]
+    # are strictly stratified across all categories with zero stride-4 aliasing and zero prompt overlap with prior train!
     golden_val: list[dict[str, Any]] = []
     golden_hex: set[str] = set()
+    golden_pkeys: set[str] = set()
     if args.golden_val_jsonl:
         gpath = Path(args.golden_val_jsonl)
         if gpath.is_file():
             golden_val = _read_jsonl(gpath)
             assert len(golden_val) == args.n_golden_val, f"Pinned golden val has {len(golden_val)} rows != {args.n_golden_val}"
             golden_hex = {_row_hex(r) for r in golden_val}
-            assert golden_hex.isdisjoint(prior_train_hex), "Pinned golden val overlaps prior train rows!"
-            train_sup = [r for r in dedup_sup if _row_hex(r) not in golden_hex]
+            for r in golden_val:
+                golden_pkeys |= _prompt_keys(r, enc)
+            assert golden_hex.isdisjoint(prior_train_hex) and golden_pkeys.isdisjoint(prior_train_pkeys), \
+                "Pinned golden val overlaps prior train rows or prompts!"
+            train_sup = [r for r in dedup_sup if _row_hex(r) not in golden_hex and _prompt_keys(r, enc).isdisjoint(golden_pkeys)]
         else:
-            eligible = [r for r in dedup_sup if _row_hex(r) not in prior_train_hex]
+            eligible = [
+                r for r in dedup_sup
+                if _row_hex(r) not in prior_train_hex and _prompt_keys(r, enc).isdisjoint(prior_train_pkeys)
+            ]
             by_cat: dict[str, list[dict[str, Any]]] = {}
             for r in eligible:
                 cat = _category_of(str(r.get("source", "")), "sup", str(r.get("mode", "")))
                 by_cat.setdefault(cat, []).append(r)
             for cat in sorted(by_cat):
                 rng.shuffle(by_cat[cat])
-            cats = sorted(by_cat)
-            while len(golden_val) < args.n_golden_val and any(by_cat[c] for c in cats):
-                for c in cats:
-                    if by_cat[c] and len(golden_val) < args.n_golden_val:
-                        golden_val.append(by_cat[c].pop())
+
+            # 12 explicit probe12 slots (val[4*b], b=0..11) covering all 7 macro categories
+            probe_plan = [
+                "agentic_dsh_hermes", "coding_lc", "math", "agentic_dsh_hermes",
+                "coding_cf", "direct_multihop", "agentic_repo", "coding_lc",
+                "math", "coding_cf", "direct_multihop", "systems",
+            ]
+            # 36 non-probe slots (3 per block) balanced across categories
+            body_quotas = [
+                ("agentic_dsh_hermes", 6), ("coding_lc", 6), ("math", 6),
+                ("agentic_repo", 5), ("systems", 5), ("coding_cf", 4), ("direct_multihop", 4),
+            ]
+
+            def _pop_cat(preferred: str) -> dict[str, Any]:
+                if by_cat.get(preferred):
+                    return by_cat[preferred].pop()
+                # Fallback to most populous remaining category
+                rem = [c for c in sorted(by_cat) if by_cat[c]]
+                assert rem, "Insufficient uncontaminated rows for Golden Val!"
+                rem.sort(key=lambda c: len(by_cat[c]), reverse=True)
+                return by_cat[rem[0]].pop()
+
+            n_blocks = max(1, args.n_golden_val // 4)
+            probe_picks = [_pop_cat(probe_plan[b % len(probe_plan)]) for b in range(n_blocks)]
+            body_picks: list[dict[str, Any]] = []
+            want_body = args.n_golden_val - len(probe_picks)
+            for cat_name, q in body_quotas:
+                for _ in range(q):
+                    if len(body_picks) < want_body and by_cat.get(cat_name):
+                        body_picks.append(by_cat[cat_name].pop())
+            while len(body_picks) < want_body:
+                body_picks.append(_pop_cat(""))
+            rng.shuffle(body_picks)
+
+            for b in range(n_blocks):
+                golden_val.append(probe_picks[b])
+                golden_val.extend(body_picks[3 * b : 3 * b + 3])
+            golden_val = golden_val[: args.n_golden_val]
+
             assert len(golden_val) == args.n_golden_val, f"Only {len(golden_val)} uncontaminated sup rows available for Golden Val!"
             golden_hex = {_row_hex(r) for r in golden_val}
+            for r in golden_val:
+                golden_pkeys |= _prompt_keys(r, enc)
             gpath.parent.mkdir(parents=True, exist_ok=True)
             gpath.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in golden_val) + "\n", encoding="utf-8")
-            train_sup = [r for r in dedup_sup if _row_hex(r) not in golden_hex]
+            train_sup = [r for r in dedup_sup if _row_hex(r) not in golden_hex and _prompt_keys(r, enc).isdisjoint(golden_pkeys)]
     else:
         rng.shuffle(dedup_sup)
         train_sup = dedup_sup
@@ -742,15 +896,25 @@ def main() -> None:
     max_cum_proj = max((prior_ep_by_hex.get(_row_hex(r), 0.0) + planned_new_ep for r in train_sup), default=planned_new_ep)
     sha = lambda p: hashlib.sha256(Path(p).read_bytes()).hexdigest()
     gval_sha = hashlib.sha256("\n".join(_row_hex(r) for r in golden_val).encode()).hexdigest() if golden_val else ""
+    train_sup_tok = sum(_row_sup_len(r) for r in train_sup)
+    train_cat_rows = Counter(_category_of(str(r.get("source", "")), "sup", str(r.get("mode", ""))) for r in train_sup)
+    train_cat_tok: Counter = Counter()
+    for r in train_sup:
+        train_cat_tok[_category_of(str(r.get("source", "")), "sup", str(r.get("mode", "")))] += _row_sup_len(r)
+    train_agentic_rows = sum(v for c, v in train_cat_rows.items() if c.startswith("agentic_"))
+    train_agentic_tok = sum(v for c, v in train_cat_tok.items() if c.startswith("agentic_"))
+    probe12_cats = dict(Counter(_category_of(str(r.get("source", "")), "sup", str(r.get("mode", ""))) for r in golden_val[::4][:12]))
     man = {
         "rows": len(all_rows),
         "train_sup_rows": len(train_sup),
         "golden_val_rows": len(golden_val),
         "golden_val_sha256": gval_sha,
         "golden_val_by_category": dict(Counter(_category_of(str(r.get("source", "")), "sup", str(r.get("mode", ""))) for r in golden_val)),
+        "golden_probe12_by_category": probe12_cats,
         "ret_rows": len(ret_rows),
         "new_entries_to_cache": len(npz_new),
         "reused_cached": stats["reused_cached"],
+        "swapped_from_dpo_sidecar": stats.get("swapped_from_dpo_sidecar", []),
         "by_bucket": stats["by_bucket"],
         "agent_multi_tool_kept": stats["agent_multi_tool_kept"],
         "dropped": dict(stats["dropped"]),
@@ -764,7 +928,16 @@ def main() -> None:
             "total": int(lens.sum()),
         } if len(lens) else {},
         "supervised_tokens": int(sup_tok),
+        "train_supervised_tokens": int(train_sup_tok),
         "all_rows_supervised_tokens": int(all_sup_tok),
+        "train_agentic_row_share_pct": round(100.0 * train_agentic_rows / max(1, len(train_sup)), 2),
+        "train_agentic_sup_token_share_pct": round(100.0 * train_agentic_tok / max(1, train_sup_tok), 2),
+        "train_row_share_pct_by_category": {
+            c: round(100.0 * v / max(1, len(train_sup)), 2) for c, v in sorted(train_cat_rows.items())
+        },
+        "train_sup_token_share_pct_by_category": {
+            c: round(100.0 * v / max(1, train_sup_tok), 2) for c, v in sorted(train_cat_tok.items())
+        },
         "agentic_sup_token_share_pct": round(100.0 * agentic_sup_tok / max(1, sup_tok), 2),
         "sup_tokens_by_category": dict(sorted(tok_by_cat.items())),
         "sup_token_share_pct_by_category": sup_only_cat_pct,

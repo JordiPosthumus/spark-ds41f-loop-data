@@ -69,6 +69,127 @@ def _stdout_matches(got_s, exp_s, tol=1e-6):
                 return False
     return True
 
+def _judge_arc195_c(inp_s, got_s, exp_s):
+    it_in = iter(inp_s.split())
+    it_exp = iter(exp_s.split())
+    it_got = iter(got_s.split())
+    try:
+        t_cnt = int(next(it_in))
+        for _ in range(t_cnt):
+            r_cnt, b_cnt = int(next(it_in)), int(next(it_in))
+            eb = next(it_exp)
+            if eb.lower() == "no":
+                gb = next(it_got)
+                if gb != "No":
+                    return False
+                continue
+            # Consume expected witness (3 * (R + B) tokens)
+            k = r_cnt + b_cnt
+            for _ in range(3 * k):
+                next(it_exp)
+            gb = next(it_got)
+            if gb != "Yes":
+                return False
+            pieces = []
+            seen = set()
+            rc, bc = 0, 0
+            for _ in range(k):
+                p = next(it_got)
+                rr = int(next(it_got))
+                cc = int(next(it_got))
+                if p == "R":
+                    rc += 1
+                elif p == "B":
+                    bc += 1
+                else:
+                    return False
+                if not (1 <= rr <= 10**9 and 1 <= cc <= 10**9):
+                    return False
+                if (rr, cc) in seen:
+                    return False
+                seen.add((rr, cc))
+                pieces.append((p, rr, cc))
+            if rc != r_cnt or bc != b_cnt:
+                return False
+            for i in range(k):
+                p, r1, c1 = pieces[i]
+                _, r2, c2 = pieces[(i + 1) % k]
+                dr, dc = abs(r2 - r1), abs(c2 - c1)
+                if p == "R":
+                    if not ((dr == 1 and dc == 0) or (dr == 0 and dc == 1)):
+                        return False
+                else:
+                    if not (dr == 1 and dc == 1):
+                        return False
+    except StopIteration:
+        return False
+    except ValueError:
+        return False
+    # Ensure no trailing garbage tokens
+    try:
+        next(it_got)
+        return False
+    except StopIteration:
+        return True
+
+
+def _judge_arc190_a(inp_s, got_s, exp_s):
+    in_toks = inp_s.split()
+    exp_toks = exp_s.split()
+    got_toks = got_s.split()
+    if not exp_toks or not got_toks:
+        return False
+    try:
+        k_exp = int(exp_toks[0])
+        if k_exp == -1:
+            return got_toks == ["-1"]
+        n, m = int(in_toks[0]), int(in_toks[1])
+        if len(got_toks) != m + 1:
+            return False
+        k_got = int(got_toks[0])
+        if k_got != k_exp:
+            return False
+        ops = [int(x) for x in got_toks[1:]]
+    except ValueError:
+        return False
+    if any(op not in (0, 1, 2) for op in ops):
+        return False
+    if sum(1 for op in ops if op in (1, 2)) != k_exp:
+        return False
+    diff = [0] * (n + 2)
+    for i, op in enumerate(ops):
+        l = int(in_toks[2 + 2 * i])
+        r = int(in_toks[3 + 2 * i])
+        if op == 1:
+            diff[l] += 1
+            diff[r + 1] -= 1
+        elif op == 2:
+            if l > 1:
+                diff[1] += 1
+                diff[l] -= 1
+            if r < n:
+                diff[r + 1] += 1
+                diff[n + 1] -= 1
+    cur = 0
+    for j in range(1, n + 1):
+        cur += diff[j]
+        if cur <= 0:
+            return False
+    return True
+
+
+def _case_matches(qid, inp_s, got_s, exp_s):
+    if qid == "arc195_c":
+        return _judge_arc195_c(inp_s, got_s, exp_s)
+    if qid == "arc190_a":
+        return _judge_arc190_a(inp_s, got_s, exp_s)
+    if qid == "abc392_d":
+        return _stdout_matches(got_s, exp_s, tol=1e-8)
+    if qid == "arc192_a":
+        return [x.lower() for x in _norm_stdout(got_s)] == [x.lower() for x in _norm_stdout(exp_s)]
+    return _stdout_matches(got_s, exp_s)
+
+
 class _CaseTimeout(Exception):
     pass
 
@@ -76,7 +197,8 @@ def _on_alarm(signum, frame):
     raise _CaseTimeout()
 
 def main():
-    code_path, cases_path, per_case_s = sys.argv[1], sys.argv[2], int(float(sys.argv[3]))
+    code_path, cases_path, per_case_s = sys.argv[1], sys.argv[2], float(sys.argv[3])
+    qid = sys.argv[4] if len(sys.argv) > 4 else ""
     code = open(code_path, "r", encoding="utf-8").read()
     cases = json.loads(open(cases_path, "r", encoding="utf-8").read())
     try:
@@ -91,11 +213,12 @@ def main():
         raw_out = io.BytesIO()
         buf_in = io.TextIOWrapper(raw_in, encoding="utf-8")
         buf_out = io.TextIOWrapper(raw_out, encoding="utf-8")
+        buf_out.close = lambda: None
         sys.stdin = buf_in
         sys.stdout = buf_out
         ns = {"__name__": "__main__"}
         try:
-            signal.alarm(max(1, per_case_s))
+            signal.setitimer(signal.ITIMER_REAL, max(0.5, per_case_s))
             try:
                 exec(compiled, ns, ns)
             except SystemExit as se:
@@ -104,7 +227,7 @@ def main():
                     print(json.dumps({"ok": False, "case": idx, "reason": f"sysexit:{se.code}"}))
                     return
             finally:
-                signal.alarm(0)
+                signal.setitimer(signal.ITIMER_REAL, 0.0)
         except _CaseTimeout:
             sys.stdin, sys.stdout = orig_stdin, orig_stdout
             print(json.dumps({"ok": False, "case": idx, "reason": f"tle>{per_case_s}s"}))
@@ -120,7 +243,7 @@ def main():
                 pass
             sys.stdin, sys.stdout = orig_stdin, orig_stdout
         got = raw_out.getvalue().decode("utf-8", errors="replace")
-        if not _stdout_matches(got, tc["output"]):
+        if not _case_matches(qid, tc["input"], got, tc["output"]):
             print(json.dumps({"ok": False, "case": idx, "reason": "wrong_answer"}))
             return
     print(json.dumps({"ok": True, "cases": len(cases), "reason": "ok"}))
@@ -151,7 +274,7 @@ def grade_one_batched(item: dict[str, Any], code: str | None, per_case_s: float 
                   + "        return _math.isfinite(g) and _math.isclose(float(g), e, rel_tol=1e-5, abs_tol=1e-5)\n"
                   + "    if isinstance(e, list) and isinstance(g, list) and len(e) == len(g):\n"
                   + "        return all(_eq(x, y) for x, y in zip(g, e))\n"
-                  + "    return type(g) is type(e) and g == e if isinstance(e, bool) else g == e\n"
+                  + "    return (type(g) is type(e) and g == e) if (isinstance(e, bool) or isinstance(g, bool)) else g == e\n"
                   + "_cases = _json.loads(_sys.stdin.read())\n"
                   + "_sol = Solution() if 'Solution' in globals() else None\n"
                   + f"_fn = getattr(_sol, {fn_name!r}, globals().get({fn_name!r}))\n"
@@ -174,7 +297,8 @@ def grade_one_batched(item: dict[str, Any], code: str | None, per_case_s: float 
         cases_p.write_text(json.dumps(tests), encoding="utf-8")
         harness_p.write_text(BATCH_STDIN_HARNESS, encoding="utf-8")
         total_to = max(30.0, len(tests) * per_case_s + 10.0)
-        cmd = [sys.executable, str(harness_p), str(code_p), str(cases_p), str(per_case_s)]
+        qid_s = str(item.get("question_id") or "")
+        cmd = [sys.executable, str(harness_p), str(code_p), str(cases_p), str(per_case_s), qid_s]
         try:
             proc = (
                 LCB._run(cmd, capture_output=True, text=True, timeout=total_to)

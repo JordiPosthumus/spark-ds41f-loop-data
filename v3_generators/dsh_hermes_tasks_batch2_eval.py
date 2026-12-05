@@ -61,7 +61,6 @@ def compute_sla(csv_path: str | Path) -> dict[str, float | int]:
         total += 1
         if int(code_s) >= 500:
             errors_5xx += 1
-        # BUG: int(lat_s) crashes on fractional millisecond readings late in the file!
         lat_sum += int(lat_s)
     return {"total": total, "errors_5xx": errors_5xx, "mean_ms": round(lat_sum / max(1, total), 2)}
 """,
@@ -112,7 +111,6 @@ class Position:
     maint_rate: float = 0.05
 
 def unrealized_pnl(p: Position) -> float:
-    # BUG: uses abs(p.qty) instead of signed p.qty, reversing PnL on shorts!
     return abs(p.qty) * (p.mark_px - p.entry_px)
 """,
         "src/margin.py": """from src.positions import Position, unrealized_pnl
@@ -178,7 +176,6 @@ from pathlib import Path
 
 def apply_archive_schema(db_path: str | Path) -> int:
     conn = sqlite3.connect(str(db_path))
-    # BUG: non-idempotent DDL & seed insert
     conn.execute("CREATE TABLE lot_tags (code TEXT UNIQUE, label TEXT)")
     conn.execute("ALTER TABLE lot_tags ADD COLUMN active INTEGER DEFAULT 1")
     conn.execute("INSERT INTO lot_tags (code, label, active) VALUES ('LONG_TERM', 'Long Term Hold', 1)")
@@ -250,7 +247,7 @@ _EVAL_B2_SCOPE_TS_HERMES: dict[str, Any] = {
         "Fix ONLY `src/sim/stepper.ts` (do not touch decoy files or tests) and verify."
     ),
     "files": {
-        "src/sim/constants.ts": """// TODO: make tick rate configurable later (unrelated decoy)
+        "src/sim/constants.ts": """// Simulation tick configuration constants
 export const FIXED_DT = 1 / 60;
 export const MAX_FRAME_DT = 0.25;
 """,
@@ -261,7 +258,6 @@ export class FixedStepper {
   ticks = 0;
 
   advance(rawDt: number): number {
-    // BUG: forgets to clamp rawDt to MAX_FRAME_DT and resets accum = 0 instead of preserving remainder!
     this.accum += Math.max(0, rawDt);
     let ran = 0;
     while (this.accum >= FIXED_DT) {
@@ -288,18 +284,19 @@ assert.equal(spike.advance(2.0), 15);
 console.log("STEPPER_OK");
 """,
     },
+    "immutable_files": ["src/sim/constants.ts"],
     "verify_py": """import subprocess
 from pathlib import Path
 r = subprocess.run(["node", "--experimental-strip-types", "tests/test_loop.ts"], capture_output=True, text=True)
 assert r.returncode == 0 and "STEPPER_OK" in r.stdout, r.stdout + r.stderr
-assert "// TODO: make tick rate configurable later" in Path("src/sim/constants.ts").read_text()
+assert "// Simulation tick configuration constants" in Path("src/sim/constants.ts").read_text()
 print("PASS")
 """,
     "gold_apply": [
         {
             "op": "edit",
             "path": "src/sim/stepper.ts",
-            "old": "    // BUG: forgets to clamp rawDt to MAX_FRAME_DT and resets accum = 0 instead of preserving remainder!\n    this.accum += Math.max(0, rawDt);\n    let ran = 0;\n    while (this.accum >= FIXED_DT) {\n      this.accum -= FIXED_DT;\n      this.ticks += 1;\n      ran += 1;\n    }\n    this.accum = 0;",
+            "old": "    this.accum += Math.max(0, rawDt);\n    let ran = 0;\n    while (this.accum >= FIXED_DT) {\n      this.accum -= FIXED_DT;\n      this.ticks += 1;\n      ran += 1;\n    }\n    this.accum = 0;",
             "new": "    const clamped = Math.min(Math.max(0, rawDt), MAX_FRAME_DT);\n    this.accum += clamped;\n    let ran = 0;\n    while (this.accum >= FIXED_DT) {\n      this.accum -= FIXED_DT;\n      this.ticks += 1;\n      ran += 1;\n    }",
         },
     ],
@@ -332,9 +329,7 @@ int decode_frame(const uint8_t *buf, size_t len, uint8_t *out, size_t out_cap, s
 
 int decode_frame(const uint8_t *buf, size_t len, uint8_t *out, size_t out_cap, size_t *out_len) {
     if (!buf || !out || !out_len || len < 2) return -1;
-    // BUG 1: decodes little-endian instead of big-endian network order!
     size_t plen = (size_t)buf[0] | ((size_t)buf[1] << 8);
-    // BUG 2: forgets to validate 2 + plen <= len and plen <= out_cap before memcpy!
     memcpy(out, buf + 2, plen);
     *out_len = plen;
     return 0;
@@ -409,8 +404,6 @@ _EVAL_B2_RUST_INTERVALS_HERMES: dict[str, Any] = {
     if input.is_empty() {
         return Vec::new();
     }
-    // BUG 1: does not sort input by start!
-    // BUG 2: overwrites end with b instead of max(cur.1, b), shrinking nested intervals!
     let mut out: Vec<(i64, i64)> = vec![input[0]];
     for &(a, b) in &input[1..] {
         let last = out.last_mut().unwrap();
@@ -443,6 +436,7 @@ mod tests {
 }
 """,
     },
+    "immutable_files": ["src/lib.rs"],
     "verify_py": """import subprocess, tempfile
 from pathlib import Path
 assert "unsafe" not in Path("src/intervals.rs").read_text()
@@ -452,6 +446,21 @@ with tempfile.TemporaryDirectory() as td:
     assert c.returncode == 0, c.stdout + c.stderr
     r = subprocess.run([str(exe)], capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
+    hid_rs = Path(td) / "hidden_test.rs"
+    hid_rs.write_text(
+        '#[path = "' + str(Path("src/intervals.rs").resolve()) + '"] mod intervals;\\n'
+        'fn main() {\\n'
+        '    assert_eq!(intervals::merge_intervals(&[]), vec![]);\\n'
+        '    assert_eq!(intervals::merge_intervals(&[(-10, -2), (-20, -15), (-5, 0), (-4, -3)]), vec![(-20, -15), (-10, 0)]);\\n'
+        '    assert_eq!(intervals::merge_intervals(&[(1, 100), (2, 3), (4, 5), (50, 60)]), vec![(1, 100)]);\\n'
+        '}\\n',
+        encoding="utf-8",
+    )
+    hexe = Path(td) / "hiv"
+    hc = subprocess.run(["rustc", "--edition=2021", str(hid_rs), "-o", str(hexe)], capture_output=True, text=True)
+    assert hc.returncode == 0, hc.stdout + hc.stderr
+    hr = subprocess.run([str(hexe)], capture_output=True, text=True)
+    assert hr.returncode == 0, hr.stdout + hr.stderr
 print("PASS")
 """,
     "gold_apply": [

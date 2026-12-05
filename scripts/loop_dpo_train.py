@@ -45,7 +45,7 @@ from typing import Any
 
 import numpy as np
 
-TRAINER_SRC = Path("./mlx-stq-trainer/src")
+TRAINER_SRC = Path("../mlx-stq-trainer/src")
 sys.path.insert(0, str(TRAINER_SRC))
 
 from exl3_mlx import dsv41_turns as DT  # noqa: E402
@@ -115,16 +115,16 @@ def _sup_mask_for_row(row: dict[str, Any]) -> np.ndarray:
     return np.asarray(lm[ls:], dtype=np.float32)
 
 
-def _mean_logp(
+def _mean_logp_masked(
     model: Any,
     h: Any,
     pre: Any,
     ids: list[int],
     ls: int,
-    loss_mask: list[int] | np.ndarray | None = None,
+    sup_mask_rel: np.ndarray,
     chunk: int = 32,
 ) -> float:
-    """Exact mean log-probability over supervised targets ids[ls:] respecting `loss_mask`."""
+    """Exact mean log-probability over relative mask `sup_mask_rel` (`len == len(ids) - ls`)."""
     import mlx.core as mx
     from exl3_mlx import loop as LP
     s = len(ids) - 1
@@ -132,7 +132,7 @@ def _mean_logp(
     hidden = LP.final_collapse(h, pre, model.norm, model.cfg["rms_norm_eps"])
     rows = hidden[ls - 1 : s]
     tgt = np.asarray(ids[ls:], np.int32)
-    mask = np.ones(n, np.float32) if loss_mask is None else np.asarray(loss_mask[ls:], np.float32)
+    mask = np.asarray(sup_mask_rel, np.float32)
     denom = max(1.0, float(mask.sum()))
     lp_sum = 0.0
     for c0 in range(0, n, chunk):
@@ -151,6 +151,49 @@ def _mean_logp(
     return lp_sum / denom
 
 
+def _dpo_margin_masks(pos_row: dict[str, Any], neg_row: dict[str, Any]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return `(m_dpo_pos, m_dpo_neg, m_rpo_pos)` over `ids[ls:]`:
+    1. Zeros out any exact shared prefix between `pos` and `neg` completions so shared tokens never receive
+       length-inversion `(1/N_+ - 1/N_-)` gradients.
+    2. On single-turn `long_pass` pairs (where `rejected_long_pass` has verified passing code!), restricts
+       `m_dpo_pos` and `m_dpo_neg` strictly to `<think>...</think>` so negative gradients NEVER unlearn verified code,
+       while `m_rpo_pos` continues supervising the full chosen response (`<think>` + code/answer).
+    """
+    m_pos = _sup_mask_for_row(pos_row).copy()
+    m_neg = _sup_mask_for_row(neg_row).copy()
+    m_rpo_pos = m_pos.copy()
+
+    pos_ids, pos_ls = pos_row["input_ids"], int(pos_row["loss_start"])
+    neg_ids, neg_ls = neg_row["input_ids"], int(neg_row["loss_start"])
+
+    # Restrict DPO contrast to <think>...</think> on single-turn verified long_pass pairs
+    if neg_row.get("dpo_contrast") == "long_pass":
+        p_te = pos_row.get("think_end")
+        n_te = neg_row.get("think_end")
+        if p_te is not None and n_te is not None and int(p_te) >= pos_ls and int(n_te) >= neg_ls:
+            m_pos[int(p_te) - pos_ls + 1 :] = 0.0
+            m_neg[int(n_te) - neg_ls + 1 :] = 0.0
+
+    # Zero exact shared completion prefix when prompts match
+    if pos_ls == neg_ls and pos_ids[:pos_ls] == neg_ids[:neg_ls]:
+        p_tail = pos_ids[pos_ls:]
+        n_tail = neg_ids[neg_ls:]
+        cp = 0
+        lim = min(len(p_tail), len(n_tail))
+        while cp < lim and p_tail[cp] == n_tail[cp]:
+            cp += 1
+        # Keep at least 1 supervised token on each side if sequences were nearly identical
+        if cp > 0 and m_pos[cp:].sum() >= 1.0 and m_neg[cp:].sum() >= 1.0:
+            m_pos[:cp] = 0.0
+            m_neg[:cp] = 0.0
+
+    if m_pos.sum() < 1.0:
+        m_pos = m_rpo_pos.copy()
+    if m_neg.sum() < 1.0:
+        m_neg = _sup_mask_for_row(neg_row).copy()
+    return m_pos, m_neg, m_rpo_pos
+
+
 def _pair_grads(
     model: Any,
     pos_row: dict[str, Any],
@@ -165,7 +208,10 @@ def _pair_grads(
     comp = model._comp_for(none_lora, cfg.scale)
     if model._can_use_stem_cache(comp):
         state, anchor, sel0, s0, sel_p0, t_pair = model._resolve_stem_batch(rows, cfg.scale, need_teacher=True)
-        hs, pres, ctx = model._forward_rows_from_stem(anchor, sel0, s0, sel_p0, state, none_lora, cfg.scale, keep=True)
+        hs, pres, ctx = model._forward_rows(
+            None, None, state, none_lora, cfg.scale, keep=True,
+            stem_precomputed=(anchor, sel0, s0, sel_p0),
+        )
         th, tp = t_pair
     else:
         hs, pres, state = model._load_rows(rows, comp)
@@ -174,18 +220,18 @@ def _pair_grads(
         hs, pres, ctx = model._forward_rows(hs, pres, state, none_lora, cfg.scale, keep=True)
         th, tp = model.teacher_states(ctx, none_lora, cfg.scale, state)
 
-    # 1. Exact mask-aware length-normalized student & frozen T=1 reference log-probs
     pos_ids, pos_ls = pos_row["input_ids"], int(pos_row["loss_start"])
     neg_ids, neg_ls = neg_row["input_ids"], int(neg_row["loss_start"])
-    m_pos = _sup_mask_for_row(pos_row)
-    m_neg = _sup_mask_for_row(neg_row)
-    n_pos_sup = max(1.0, float(m_pos.sum()))
-    n_neg_sup = max(1.0, float(m_neg.sum()))
+    m_dpo_pos, m_dpo_neg, m_rpo_pos = _dpo_margin_masks(pos_row, neg_row)
+    m_kl_neg = _sup_mask_for_row(neg_row)
+    n_pos_dpo = max(1.0, float(m_dpo_pos.sum()))
+    n_neg_dpo = max(1.0, float(m_dpo_neg.sum()))
+    n_pos_rpo = max(1.0, float(m_rpo_pos.sum()))
 
-    lp_pos_s = _mean_logp(model, hs[0], pres[0], pos_ids, pos_ls, pos_row.get("loss_mask"))
-    lp_pos_r = _mean_logp(model, th[0], tp[0], pos_ids, pos_ls, pos_row.get("loss_mask"))
-    lp_neg_s = _mean_logp(model, hs[1], pres[1], neg_ids, neg_ls, neg_row.get("loss_mask"))
-    lp_neg_r = _mean_logp(model, th[1], tp[1], neg_ids, neg_ls, neg_row.get("loss_mask"))
+    lp_pos_s = _mean_logp_masked(model, hs[0], pres[0], pos_ids, pos_ls, m_dpo_pos)
+    lp_pos_r = _mean_logp_masked(model, th[0], tp[0], pos_ids, pos_ls, m_dpo_pos)
+    lp_neg_s = _mean_logp_masked(model, hs[1], pres[1], neg_ids, neg_ls, m_dpo_neg)
+    lp_neg_r = _mean_logp_masked(model, th[1], tp[1], neg_ids, neg_ls, m_dpo_neg)
 
     delta_pos = lp_pos_s - lp_pos_r
     delta_neg = lp_neg_s - lp_neg_r
@@ -195,28 +241,33 @@ def _pair_grads(
     sig_neg = 1.0 / (1.0 + math.exp(min(40.0, max(-40.0, z))))
     w_dpo = cfg.beta * sig_neg
 
-    # 2. Exact mask-aware per-token CE weights: strictly ZERO on tool outputs / user turns!
-    ce_w_pos = (m_pos * ((w_dpo + cfg.lam_rpo) / n_pos_sup)).astype(np.float32)
-    ce_w_neg = (m_neg * ((-w_dpo) / n_neg_sup)).astype(np.float32)
+    # Exact mask-aware per-token CE weights: strictly ZERO on tool outputs, user turns, and shared prefixes!
+    ce_w_pos = (m_dpo_pos * (w_dpo / n_pos_dpo) + m_rpo_pos * (cfg.lam_rpo / n_pos_rpo)).astype(np.float32)
+    ce_w_neg = (m_dpo_neg * ((-w_dpo) / n_neg_dpo)).astype(np.float32)
 
     d_out, d_pre, kl_vals = [], [], []
-    for i, (r, m_arr, ce_w) in enumerate(((pos_row, m_pos, ce_w_pos), (neg_row, m_neg, ce_w_neg))):
+    for i, (r, m_arr, ce_w) in enumerate(((pos_row, m_rpo_pos, ce_w_pos), (neg_row, m_kl_neg, ce_w_neg))):
         ids, ls = r["input_ids"], int(r["loss_start"])
         kl = None
         if cfg.lam_kl > 0:
-            # Restrict KL positions strictly to supervised assistant tokens (never tool outputs!)
+            # Anchor KL across BOTH strided assistant turns AND tail kl_window (never tool outputs!)
             cand = np.flatnonzero(m_arr > 0.0)
             if len(cand) > 0:
-                rel = cand[max(0, len(cand) - cfg.kl_window) :]
+                rel = np.union1d(cand[::32], cand[max(0, len(cand) - cfg.kl_window) :])
                 idx_k, lp_k, _ = LP.teacher_topk(model, th[i], tp[i], rel + ls - 1, k=cfg.kl_topk)
                 kl = {"rel": rel, "idx": idx_k, "lp": lp_k, "w": 0.5 * cfg.lam_kl}
         dh, dpre, info = LP.head_ce_kl(model, hs[i], pres[i], ids, ls, ce_w=ce_w, kl=kl, stop=None)
         mx.eval(dh, dpre)
+        hs[i] = pres[i] = None
+        th[i] = tp[i] = None
         d_out.append(dh)
         d_pre.append(dpre)
         kl_vals.append(float(info["kl_mean"]))
 
-    del th, tp
+    del hs, pres, th, tp
+    for _k in ("s0", "sel_p0", "s_prev", "sel_prev"):
+        ctx.pop(_k, None)
+    mx.clear_cache()
     flips0 = block.STATS["route_flips_recompute"]
     _, lg = model._backward_rows(ctx, none_lora, cfg.scale, state, d_out, d_pre)
     if block.STATS["route_flips_recompute"] - flips0:
@@ -236,13 +287,34 @@ def _pair_grads(
         "ce_neg": float(-lp_neg_s),
         "kl": float(np.mean(kl_vals)),
         "tokens": (len(pos_ids) - 1) + (len(neg_ids) - 1),
-        "sup_tokens": int(n_pos_sup + n_neg_sup),
+        "sup_tokens": int(n_pos_rpo + m_kl_neg.sum()),
     }
     return g_sum, metrics
 
 
 def _row_hex(ids: list[int]) -> str:
     return np.asarray(ids[:-1], "<i8").tobytes().hex()
+
+
+def _prompt_sig(ids: list[int], ls: int, enc: Encoder) -> set[str]:
+    sigs = {f"pfx:{np.asarray(ids[:ls], '<i8').tobytes().hex()}"}
+    txt = " ".join(enc.tok.decode(ids[:ls]).split()).lower()
+    for sep in ("<｜user｜>", "<|user|>"):
+        if sep in txt:
+            txt = txt.split(sep, 1)[1]
+    for sep in ("<｜assistant｜>", "<|assistant|>"):
+        if sep in txt:
+            txt = txt.split(sep, 1)[0]
+    if len(txt) >= 24:
+        import hashlib
+        sigs.add(f"utxt:{hashlib.sha256(txt.encode('utf-8')).hexdigest()}")
+    return sigs
+
+
+def _valid_think_dict(d: Any) -> bool:
+    if not isinstance(d, dict):
+        return False
+    return bool(str(d.get("content") or "").strip()) and bool(str(d.get("reasoning_content") or d.get("reasoning") or "").strip())
 
 
 def build_tokenized_pairs(
@@ -255,12 +327,16 @@ def build_tokenized_pairs(
     prefer_fail: bool = False,
     allowed_efforts: tuple[int, ...] = (75,),
     golden_val_hex: set[str] | None = None,
+    golden_val_pkeys: set[str] | None = None,
+    excluded_ids: set[str] | None = None,
 ) -> tuple[list[tuple[dict[str, Any], dict[str, Any]]], dict[str, np.ndarray], dict[str, Any]]:
     """Tokenize multi-file 3-schema DPO pairs with ZERO silent drops & complete accounting."""
     pairs: list[tuple[dict[str, Any], dict[str, Any]]] = []
     missing_npz: dict[str, np.ndarray] = {}
     seen_hex: set[str] = set()
     gval_hx = golden_val_hex or set()
+    gval_pk = golden_val_pkeys or set()
+    excl_ids = excluded_ids or set()
 
     raw_total = 0
     uncached_pairs = 0
@@ -282,12 +358,9 @@ def build_tokenized_pairs(
         except Exception:
             return None, "check_row_fail"
         hx = _row_hex(ids)
-        if hx in gval_hx:
+        if hx in gval_hx or not _prompt_sig(ids, ls, enc).isdisjoint(gval_pk):
             return None, "golden_val_overlap"
         entry = entries_idx.get(hx)
-        if entry is None and hx not in seen_hex:
-            seen_hex.add(hx)
-            missing_npz[f"row_{rid}"] = np.asarray(ids[:-1], np.int64)
         row_d["id"] = rid
         row_d["entry"] = entry
         row_d["hx"] = hx
@@ -303,11 +376,16 @@ def build_tokenized_pairs(
             raw_total += 1
             pair_idx += 1
             r = json.loads(ln)
+            if str(r.get("id") or "") in excl_ids:
+                dropped["swapped_into_sft"] += 1
+                continue
             src = str(r.get("source") or r.get("harness") or dpath.stem)
+            contrast_kind = "other"
 
             # Schema 1: Multi-turn agentic pairs (`chosen_messages` + `rejected_messages`)
             if "chosen_messages" in r and "rejected_messages" in r:
                 schema = "multiturn_agent"
+                contrast_kind = str(r.get("dpo_reason") or "multiturn")
                 eff = int(r.get("effort") or 75)
                 if allowed_efforts and eff not in allowed_efforts:
                     dropped[f"effort_{eff}_blocked"] += 1
@@ -334,21 +412,33 @@ def build_tokenized_pairs(
             # Schema 2 & 3: Single-turn Direct or Thinking (`chosen` + `rejected*`)
             elif "chosen" in r and "prompt" in r:
                 ch = r.get("chosen")
-                rj = (
-                    (r.get("rejected_fail") or r.get("rejected_long_pass") or r.get("rejected"))
-                    if prefer_fail
-                    else (r.get("rejected_long_pass") or r.get("rejected_fail") or r.get("rejected"))
-                )
+                is_direct = (str(r.get("mode") or "").lower() == "direct")
+                if is_direct:
+                    rj = (
+                        (r.get("rejected_fail") or r.get("rejected_long_pass") or r.get("rejected"))
+                        if prefer_fail
+                        else (r.get("rejected_long_pass") or r.get("rejected_fail") or r.get("rejected"))
+                    )
+                else:
+                    rf = r.get("rejected_fail") if _valid_think_dict(r.get("rejected_fail")) else None
+                    rlp = r.get("rejected_long_pass") if _valid_think_dict(r.get("rejected_long_pass")) else None
+                    rg = r.get("rejected") if _valid_think_dict(r.get("rejected")) else None
+                    if prefer_fail:
+                        rj = rf or rlp or rg
+                        contrast_kind = "fail" if (rj is rf and rf is not None) else ("long_pass" if (rj is rlp and rlp is not None) else "other")
+                    else:
+                        rj = rlp or rf or rg
+                        contrast_kind = "long_pass" if (rj is rlp and rlp is not None) else ("fail" if (rj is rf and rf is not None) else "other")
                 if not ch or not rj:
                     dropped["missing_chosen_or_rejected"] += 1
                     continue
                 prompt = r["prompt"]
-                is_direct = (str(r.get("mode") or "").lower() == "direct")
                 if is_direct:
                     schema = "single_turn_direct"
                     pos_c = str(ch.get("content") if isinstance(ch, dict) else ch or "")
                     neg_c = str(rj.get("content") if isinstance(rj, dict) else rj or "")
-                    if not pos_c.strip() or not neg_c.strip() or "<think>" in pos_c or "<think>" in neg_c:
+                    t_open, t_close = "<" + "think>", "</" + "think>"
+                    if not pos_c.strip() or not neg_c.strip() or t_open in pos_c or t_open in neg_c or t_close in pos_c or t_close in neg_c:
                         dropped["invalid_direct_side"] += 1
                         continue
                     p_ids, p_ls, p_info = enc.row(prompt, pos_c, reasoning=None, effort=None)
@@ -359,17 +449,13 @@ def build_tokenized_pairs(
                     if allowed_efforts and eff not in allowed_efforts:
                         dropped[f"effort_{eff}_blocked"] += 1
                         continue
-                    if not isinstance(ch, dict) or not isinstance(rj, dict):
-                        dropped["bad_think_side"] += 1
+                    if not _valid_think_dict(ch) or not _valid_think_dict(rj):
+                        dropped["empty_think_side"] += 1
                         continue
-                    # Preserve RAW un-stripped content & reasoning_content (on-policy parity!)
                     p_ans = str(ch.get("content") or "")
                     p_rea = str(ch.get("reasoning_content") or ch.get("reasoning") or "")
                     n_ans = str(rj.get("content") or "")
                     n_rea = str(rj.get("reasoning_content") or rj.get("reasoning") or "")
-                    if not p_ans.strip() or not p_rea.strip() or not n_ans.strip() or not n_rea.strip():
-                        dropped["empty_think_side"] += 1
-                        continue
                     p_ids, p_ls, p_info = enc.row(prompt, p_ans, reasoning=p_rea, effort=eff)
                     n_ids, n_ls, n_info = enc.row(prompt, n_ans, reasoning=n_rea, effort=eff)
 
@@ -385,10 +471,18 @@ def build_tokenized_pairs(
                 dropped["bad_schema"] += 1
                 continue
 
+            # Only register missing_npz AFTER both pos and neg pass validation!
+            for side in (pos, neg):
+                if side["entry"] is None and side["hx"] not in seen_hex:
+                    seen_hex.add(side["hx"])
+                    missing_npz[f"row_{side['id']}"] = np.asarray(side["input_ids"][:-1], np.int64)
+
             pos["dpo_schema"] = schema
             pos["dpo_source"] = src
+            pos["dpo_contrast"] = contrast_kind
             neg["dpo_schema"] = schema
             neg["dpo_source"] = src
+            neg["dpo_contrast"] = contrast_kind
             if pos["entry"] is not None and neg["entry"] is not None:
                 pairs.append((pos, neg))
                 ready_by_schema[schema] += 1
@@ -419,21 +513,24 @@ def main() -> None:
     ap.add_argument("--dpo-pairs", required=True, help="Comma-separated paths to DPO pairs JSONL files")
     ap.add_argument("--init-ckpt", required=True, help="SFT checkpoint dir")
     ap.add_argument("--out", required=True, help="Output run dir")
-    ap.add_argument("--golden-val-jsonl", default="", help="Optional pinned Golden Val JSONL to exclude from DPO pairs")
+    ap.add_argument("--golden-val-jsonl", default="./loopdata_v3_golden_val48.jsonl",
+                    help="Pinned Golden Val JSONL to exclude from DPO pairs (prompt-prefix + row-hex)")
+    ap.add_argument("--exclude-ids", default="", help="Comma-separated pair IDs to exclude (e.g. swapped into SFT)")
     ap.add_argument("--export-missing-npz", default="", help="If set, emit missing boundary-20 entries NPZ and exit")
     ap.add_argument("--steps", type=int, default=80)
     ap.add_argument("--pairs-per-step", type=int, default=2)
     ap.add_argument("--t2-prob", type=float, default=0.65)
     ap.add_argument("--beta", type=float, default=2.0)
-    ap.add_argument("--lam-rpo", type=float, default=0.25)
+    ap.add_argument("--lam-rpo", type=float, default=0.30)
     ap.add_argument("--lam-kl", type=float, default=0.20)
     ap.add_argument("--lr", type=float, default=2e-5)
-    ap.add_argument("--gate-lr-mult", type=float, default=10.0)
-    ap.add_argument("--gm-lr-mult", type=float, default=10.0)
+    ap.add_argument("--gate-lr-mult", type=float, default=15.0)
+    ap.add_argument("--gm-lr-mult", type=float, default=15.0)
     ap.add_argument("--lora-lr", type=float, default=1e-5)
     ap.add_argument("--tie-stream-gates", action="store_true")
     ap.add_argument("--low-mem", action="store_true", help="Disable keep_ffn_side/keep_attn_side for long multi-turn pairs")
-    ap.add_argument("--max-tokens", type=int, default=14000)
+    ap.add_argument("--max-tokens", type=int, default=28672)
+    ap.add_argument("--long-row-tokens", type=int, default=12000, help="Cap depth at 2 when pos+neg tokens exceed this")
     ap.add_argument("--min-sup-tokens", type=int, default=30)
     ap.add_argument("--allowed-efforts", default="75")
     ap.add_argument("--prefer-fail", action="store_true", help="Prefer failing rollout over bloated passing rollout")
@@ -447,12 +544,16 @@ def main() -> None:
     entries_idx = _index_entries_pure(roots)
     dpo_paths = [Path(x.strip()) for x in args.dpo_pairs.split(",") if x.strip()]
     effs = tuple(int(x.strip()) for x in str(args.allowed_efforts).split(",") if x.strip())
+    excl_ids = {x.strip() for x in str(args.exclude_ids).split(",") if x.strip()}
 
     gval_hex: set[str] = set()
+    gval_pkeys: set[str] = set()
     if args.golden_val_jsonl and Path(args.golden_val_jsonl).is_file():
         for ln in Path(args.golden_val_jsonl).read_text(encoding="utf-8").splitlines():
             if ln.strip():
-                gval_hex.add(_row_hex(json.loads(ln)["input_ids"]))
+                gr = json.loads(ln)
+                gval_hex.add(_row_hex(gr["input_ids"]))
+                gval_pkeys |= _prompt_sig(gr["input_ids"], int(gr["loss_start"]), enc)
 
     pairs, missing_npz, pair_stats = build_tokenized_pairs(
         dpo_paths,
@@ -464,6 +565,8 @@ def main() -> None:
         prefer_fail=args.prefer_fail,
         allowed_efforts=effs,
         golden_val_hex=gval_hex,
+        golden_val_pkeys=gval_pkeys,
+        excluded_ids=excl_ids,
     )
     print(f"[loop-dpo] Pair accounting: {json.dumps(pair_stats)}", flush=True)
 
@@ -541,6 +644,8 @@ def main() -> None:
             pos, neg = _pick_pair(draw_cursor)
             draw_cursor += 1
             depth = LS.sample_depth(rng, cfg.max_train_passes, cfg.t2_prob)
+            if args.long_row_tokens > 0 and (len(pos["input_ids"]) + len(neg["input_ids"]) - 2) > args.long_row_tokens:
+                depth = min(depth, 2)
             model.passes = depth
             depths.append(depth)
             g, met = _pair_grads(model, pos, neg, cfg, none_lora)

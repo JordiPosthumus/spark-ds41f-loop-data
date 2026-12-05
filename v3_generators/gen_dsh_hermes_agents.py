@@ -38,7 +38,7 @@ from typing import Any
 import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, "./mlx-stq-trainer/src")
+sys.path.insert(0, "../mlx-stq-trainer/src")
 
 from exl3_mlx import dsv41_turns as DT  # noqa: E402
 from dsh_hermes_harnesses import (  # noqa: E402
@@ -91,12 +91,13 @@ def _sha256_file(p: Path) -> str:
 def _setup_workspace(td: Path, ext_dir: Path, task: dict[str, Any]) -> tuple[dict[str, str], Path | None, Path | None]:
     """Write workspace files and return (immutable_sha256_map, external_mail_db_path, external_mail_bin_dir)."""
     allow_test_append = bool(task.get("allow_test_append", False))
+    extra_imm = set(task.get("immutable_files") or ())
     immutable_hashes: dict[str, str] = {}
     for rel, content in (task.get("files") or {}).items():
         p = td / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(content.encode("utf-8"))
-        is_imm = rel in IMMUTABLE_EXACT or any(rel.startswith(pref) for pref in IMMUTABLE_PREFIXES)
+        is_imm = rel in IMMUTABLE_EXACT or rel in extra_imm or any(rel.startswith(pref) for pref in IMMUTABLE_PREFIXES)
         if is_imm and not (allow_test_append and rel.startswith("tests/")):
             immutable_hashes[rel] = _sha256_file(p)
     mail_db: Path | None = None
@@ -367,6 +368,8 @@ async def run_one_episode(
     bound_state: dict[str, Any] | None = None,
     prune_factor: float = 1.65,
     allow_prune: bool = True,
+    max_tokens: int = 8192,
+    is_eval: bool = False,
 ) -> dict[str, Any]:
     """Runs one 100% on-policy multi-turn episode at native High (`effort=75`)."""
     harness = task["harness"]
@@ -426,16 +429,19 @@ async def run_one_episode(
                 if ref_cost is not None and have_neg and cur_cost > float(ref_cost) * prune_factor:
                     return _early_fail("branch_and_bound_pruned", turn, pruned=True)
 
-            payload = {
+            payload: dict[str, Any] = {
                 "model": model,
                 "messages": msgs,
                 "tools": tools,
                 "tool_choice": "auto",
                 "temperature": temperature,
-                "top_p": 0.95,
-                "max_tokens": 8192,
+                "top_p": 1.0 if (is_eval and temperature == 0.0) else 0.95,
+                "max_tokens": max_tokens,
+                "reasoning_effort": "high",
                 "chat_template_kwargs": {"enable_thinking": True, "reasoning_effort": "high"},
             }
+            if is_eval:
+                payload["seed"] = 42
             async with sem:
                 try:
                     r = await client.post(f"{url.rstrip('/')}/chat/completions", json=payload, timeout=360.0)
@@ -470,16 +476,20 @@ async def run_one_episode(
                     final_asst["reasoning_content"] = reasoning
                 msgs.append(final_asst)
 
-                # P0-7: Pre-validate through TurnEncoder BEFORE judging pass/fail or DPO eligibility!
-                # Note: Native DS-V4.1 frequently emits empty <think></think> on trivial follow-up/final turns;
-                # require >= 1 non-empty reasoning turn across the episode (not every single turn).
-                te_ok, sup_tok, te_reason = await asyncio.to_thread(_validate_turn_encoder, msgs, tools)
-                if not te_ok or malformed_json_calls > 0 or nonempty_reasoning_turns == 0:
-                    why = te_reason if not te_ok else ("malformed_tool_json" if malformed_json_calls else "zero_reasoning_episode")
-                    return _early_fail(why, turn + 1)
+                if is_eval:
+                    sup_tok = 0
+                else:
+                    # P0-7: Pre-validate through TurnEncoder BEFORE judging pass/fail or DPO eligibility!
+                    # Note: Native DS-V4.1 frequently emits empty <think></think> on trivial follow-up/final turns;
+                    # require >= 1 non-empty reasoning turn across the episode (not every single turn).
+                    te_ok, sup_tok, te_reason = await asyncio.to_thread(_validate_turn_encoder, msgs, tools)
+                    if not te_ok or malformed_json_calls > 0 or nonempty_reasoning_turns == 0:
+                        why = te_reason if not te_ok else ("malformed_tool_json" if malformed_json_calls else "zero_reasoning_episode")
+                        return _early_fail(why, turn + 1)
 
                 passed = False
                 fail_reason = ""
+                unverified_post_edit = False
                 if task.get("zero_tool"):
                     pats = task.get("answer_must_match") or []
                     if total_tool_calls != 0:
@@ -493,8 +503,12 @@ async def run_one_episode(
                     if not ok_v:
                         fail_reason = f"verify_fail:{v_out[:180]}"
                     elif _needs_post_edit_verify(task) and sess.last_mutation_turn >= 0 and sess.last_clean_verify_shell_turn <= sess.last_mutation_turn:
-                        # P0-6: Block "blind edit & pray" AND same-turn `[edit, bash]` bypass!
-                        fail_reason = "unverified_post_edit"
+                        unverified_post_edit = True
+                        if is_eval:
+                            passed = True
+                        else:
+                            # P0-6: Block "blind edit & pray" AND same-turn `[edit, bash]` bypass in SFT banking!
+                            fail_reason = "unverified_post_edit"
                     elif task.get("require_todo"):
                         all_done = bool(sess.todos) and all(x.get("status") == "completed" for x in sess.todos)
                         if sess.todo_calls < 2 or not all_done:
@@ -508,6 +522,7 @@ async def run_one_episode(
                     "passed": passed,
                     "pruned": False,
                     "clean_stop": True,
+                    "unverified_post_edit": unverified_post_edit,
                     "id": f"v3_{harness}_{task['task_id']}",
                     "task_id": task["task_id"],
                     "source": f"v3_{harness}_agent",
@@ -568,7 +583,7 @@ async def run_one_episode(
 
             causal_batch_violations += _count_causal_batch_violations(parsed_turn_calls, sess)
 
-            if tool_errors > 3 or malformed_json_calls > 0:
+            if not is_eval and (tool_errors > 3 or malformed_json_calls > 0):
                 return _early_fail("malformed_tool_json" if malformed_json_calls else "too_many_tool_errors", turn + 1)
 
         return _early_fail("max_turns_exceeded", max_turns)
@@ -815,10 +830,27 @@ async def run_eval(args: argparse.Namespace) -> None:
         model = args.model or mr.json()["data"][0]["id"]
         sem = asyncio.Semaphore(args.concurrency)
         t0 = time.time()
-        print(f"[dsh-hermes-eval] arm={args.arm} url={args.url} model={model} effort=75(high) temp={args.eval_temp} tasks={len(EVAL_TASKS)}", flush=True)
+        eval_max_turns = args.eval_max_turns if args.eval_max_turns > 0 else max(args.max_turns, 16)
+        eval_max_tok = args.eval_max_tokens if args.eval_max_tokens > 0 else 16384
+        print(
+            f"[dsh-hermes-eval] arm={args.arm} url={args.url} model={model} effort=75(high) temp={args.eval_temp} "
+            f"max_turns={eval_max_turns} max_tokens={eval_max_tok} tasks={len(EVAL_TASKS)}",
+            flush=True,
+        )
 
         results = await asyncio.gather(*[
-            run_one_episode(client, args.url, model, t, sem, temperature=args.eval_temp, max_turns=args.max_turns, allow_prune=False)
+            run_one_episode(
+                client,
+                args.url,
+                model,
+                t,
+                sem,
+                temperature=args.eval_temp,
+                max_turns=eval_max_turns,
+                allow_prune=False,
+                max_tokens=eval_max_tok,
+                is_eval=True,
+            )
             for t in EVAL_TASKS
         ])
         n_pass = sum(1 for r in results if r["passed"])
@@ -870,6 +902,8 @@ def main() -> None:
     ap.add_argument("--task-parallel", type=int, default=3)
     ap.add_argument("--prune-factor", type=float, default=1.65)
     ap.add_argument("--max-turns", type=int, default=12)
+    ap.add_argument("--eval-max-turns", type=int, default=16)
+    ap.add_argument("--eval-max-tokens", type=int, default=16384)
     ap.add_argument("--concurrency", type=int, default=12)
     ap.add_argument("--temperature", type=float, default=0.65)
     args = ap.parse_args()

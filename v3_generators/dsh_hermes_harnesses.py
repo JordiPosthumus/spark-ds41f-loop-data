@@ -612,7 +612,7 @@ if __name__ == "__main__":
 # Portable Binary Discovery & Sandboxed Executor
 # ---------------------------------------------------------------------------
 
-PYTEST_PY = "python3"
+PYTEST_PY = "../mlx-stq-trainer/.venv/bin/python"
 SKIP_DIRS = {"__pycache__", ".pytest_cache", ".git", "node_modules", ".local_bin", ".mock_mail"}
 BINARY_EXTS = {".o", ".so", ".dylib", ".a", ".exe", ".bin", ".png", ".jpg", ".pdf", ".zip", ".gz", ".pyc"}
 
@@ -968,7 +968,7 @@ class SandboxSession:
                     return f"Error: path not found: {args.get('path')!r} ({err})", True
                 base = b
             files = [f for f in self._iter_files(base) if _matches_glob(self._rel(f), pat.strip())]
-            files.sort(key=lambda f: f.stat().st_mtime, reverse=True)
+            files.sort(key=lambda f: (-f.stat().st_mtime, self._rel(f)))
             if not files:
                 return "No files found", False
             return "\n".join(self._rel(f) for f in files[:100]), False
