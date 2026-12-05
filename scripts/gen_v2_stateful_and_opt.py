@@ -38,7 +38,7 @@ from typing import Any
 
 import httpx
 
-WORK = Path("/Users/jordiposthumus/SparkSetup/dsv41-loop-train")
+WORK = Path(".")
 DEFAULT_OUT = WORK / "v2_traces"
 
 # =============================================================================
@@ -3865,7 +3865,7 @@ async def run_generation(args: argparse.Namespace) -> None:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--self-test", action="store_true", help="Verify all 130 harnesses locally without calling LLMs")
-    ap.add_argument("--base-urls", default="http://192.168.100.215:8000,http://192.168.100.245:8000")
+    ap.add_argument("--base-urls", default="http://127.0.0.1:8000,http://127.0.0.1:8000")
     ap.add_argument("--model", default="deepseek-v4.1-flash")
     ap.add_argument("--out", default=str(DEFAULT_OUT))
     ap.add_argument("--concurrency-per-ring", type=int, default=3)

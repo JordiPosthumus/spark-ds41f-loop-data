@@ -34,8 +34,19 @@ from multifile_repo_tasks_part1 import TASKS_PART1  # noqa: E402
 from multifile_repo_tasks_part2 import TASKS_PART2  # noqa: E402
 
 ALL_TASKS: list[dict[str, Any]] = TASKS_PART1 + TASKS_PART2
-WORK = Path("/Users/jordiposthumus/SparkSetup/dsv41-loop-train")
+WORK = Path(".")
 DEFAULT_OUT = WORK / "v3_traces" / "v3_multifile_repo_agents.jsonl"
+STATUS_PATH = WORK / "v3_traces" / "repo_live_status.json"
+_REPO_INFLIGHT: dict[str, dict[str, Any]] = {}
+
+
+def _flush_repo_status() -> None:
+    try:
+        tmp = STATUS_PATH.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"updated_at": time.time(), "in_flight": _REPO_INFLIGHT}, indent=1), encoding="utf-8")
+        tmp.replace(STATUS_PATH)
+    except Exception:
+        pass
 
 TOOL_BLOCK_RE = re.compile(r"```(?:tool_call|json)?\s*(\{.*?\})\s*```", re.DOTALL)
 BUG_COMMENT_RE = re.compile(r"^\s*#\s*BUG[^\n]*\n?", re.MULTILINE)
@@ -43,21 +54,78 @@ INLINE_BUG_RE = re.compile(r"\s+#\s*BUG[^\n]*")
 WORD_RE = re.compile(r"[a-z0-9_]+")
 
 SYSTEM_PROMPT = """You are a senior software engineer fixing bugs in a Python repository.
-You MUST interact with the workspace exclusively by emitting a single JSON tool call inside a ```tool_call ... ``` fence per turn.
+Use the provided tools (`list_files`, `read_file`, `search_code`, `edit_file`, `run_tests`, `finish`) to inspect the repo, run tests, apply exact minimal patches with `edit_file`, re-run `run_tests` to confirm, and call `finish` once all tests pass. Keep reasoning concise and targeted."""
 
-Available tools:
-1. {"tool": "list_files"}
-2. {"tool": "read_file", "path": "<relative_path>"}
-3. {"tool": "search_code", "pattern": "<regex_or_substring>"}
-4. {"tool": "edit_file", "path": "<relative_path>", "old": "<exact_existing_text>", "new": "<replacement_text>"}
-5. {"tool": "run_tests"}
-6. {"tool": "finish", "summary": "<one-line summary once tests pass>"}
-
-Rules:
-- Always emit exactly ONE ```tool_call\\n{...}\\n``` block per turn.
-- Keep your reasoning concise and targeted. Never guess file contents — read them first.
-- For `edit_file`, `old` must match an exact unique substring of the file.
-- Call `finish` only after `run_tests` passes and edge cases are verified."""
+OPENAI_TOOLS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "list_files",
+            "description": "List all files in the repository workspace.",
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_file",
+            "description": "Read the full contents of a file in the repository.",
+            "parameters": {
+                "type": "object",
+                "properties": {"path": {"type": "string", "description": "Relative path to the file"}},
+                "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_code",
+            "description": "Search Python files in the repository for a regex or substring.",
+            "parameters": {
+                "type": "object",
+                "properties": {"pattern": {"type": "string", "description": "Regex or literal substring"}},
+                "required": ["pattern"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "edit_file",
+            "description": "Replace an exact unique substring in a file.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "old": {"type": "string", "description": "Exact unique existing substring"},
+                    "new": {"type": "string", "description": "Replacement text"},
+                },
+                "required": ["path", "old", "new"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_tests",
+            "description": "Run pytest on the repository test suite.",
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "finish",
+            "description": "Finish once run_tests passes and edge cases are verified.",
+            "parameters": {
+                "type": "object",
+                "properties": {"summary": {"type": "string"}},
+                "required": ["summary"],
+            },
+        },
+    },
+]
 
 
 def _strip_bug_hints(src: str) -> str:
@@ -80,8 +148,10 @@ def _run_pytest(td: Path, extra_test_code: str | None = None) -> tuple[bool, str
         if extra_test_code:
             hidden_file = td / "tests" / "_test_hidden_grade.py"
             hidden_file.write_text(extra_test_code, encoding="utf-8")
+        pytest_py = "python3"
+        py_bin = pytest_py if Path(pytest_py).is_file() else sys.executable
         res = subprocess.run(
-            [sys.executable, "-m", "pytest", "-q", "--tb=short"],
+            [py_bin, "-m", "pytest", "-q", "--tb=short"],
             cwd=str(td),
             capture_output=True,
             text=True,
@@ -153,7 +223,7 @@ def _exec_tool(td: Path, call: dict[str, Any]) -> tuple[str, bool, bool]:
 
 def self_test() -> None:
     # 1. Zero 13-gram overlap with Agentic19
-    a19 = Path("/Users/jordiposthumus/SparkSetup/mlx-stq-trainer/tools/bench/agentic_tool_eval.py")
+    a19 = Path("./mlx-stq-trainer/tools/bench/agentic_tool_eval.py")
     a19_grams: set[tuple[str, ...]] = set()
     if a19.is_file():
         toks = WORD_RE.findall(a19.read_text(encoding="utf-8").lower())
@@ -221,11 +291,18 @@ async def run_one_episode(
         total_comp_tok = 0
         tool_errors = 0
         edit_calls = 0
+        tid = f"[R2] {task['task_id']}"
+        st_rec = _REPO_INFLIGHT.setdefault(tid, {"kind": "repo_agent", "effort": 75, "phase": "turn 0/12", "m": 0, "m_target": 4, "rollouts": 0, "valid_toks": []})
+        _flush_repo_status()
 
         for turn in range(max_turns):
+            st_rec["phase"] = f"turn {turn + 1}/{max_turns} (edits={edit_calls})"
+            _flush_repo_status()
             payload = {
                 "model": model,
                 "messages": api_msgs,
+                "tools": OPENAI_TOOLS,
+                "tool_choice": "auto",
                 "temperature": temperature,
                 "top_p": 0.95,
                 "max_tokens": 4096,
@@ -240,40 +317,85 @@ async def run_one_episode(
                 except Exception:
                     return None
             ch = (d.get("choices") or [{}])[0]
-            if ch.get("finish_reason") != "stop":
+            if ch.get("finish_reason") not in ("stop", "tool_calls"):
                 return None
             msg = ch.get("message") or {}
-            content = str(msg.get("content") or "").strip()
-            reasoning = str(msg.get("reasoning_content") or msg.get("reasoning") or "").strip()
+            content = str(msg.get("content") or "")
+            reasoning = str(msg.get("reasoning_content") or msg.get("reasoning") or "")
+            tcalls = msg.get("tool_calls") or []
             total_comp_tok += int((d.get("usage") or {}).get("completion_tokens") or 0)
-            if not content:
+
+            if not tcalls:
+                # Model responded without calling a tool — check if all tests already pass!
+                if edit_calls > 0:
+                    ok_all, _ = await asyncio.to_thread(_run_pytest, td, task["hidden_tests"])
+                    st_rec["rollouts"] += 1
+                    if ok_all and content.strip():
+                        saved_msgs.append({"role": "assistant", "content": content, "reasoning_content": reasoning})
+                        st_rec["m"] += 1
+                        st_rec["valid_toks"] = sorted(st_rec["valid_toks"] + [total_comp_tok])
+                        _flush_repo_status()
+                        return {
+                            "id": f"v3_repo_{task['task_id']}",
+                            "task_id": task["task_id"],
+                            "source": "v3_multifile_repo_agent",
+                            "license": "MIT",
+                            "mode": "think",
+                            "effort": 75,
+                            "model": model,
+                            "tools": OPENAI_TOOLS,
+                            "turns": turn + 1,
+                            "edit_calls": edit_calls,
+                            "tool_errors": tool_errors,
+                            "completion_tokens": total_comp_tok,
+                            "messages": saved_msgs,
+                        }
+                st_rec["rollouts"] += 1
+                _flush_repo_status()
                 return None
 
-            blocks = TOOL_BLOCK_RE.findall(content)
-            if len(blocks) != 1:
-                return None
-            try:
-                call = json.loads(blocks[0])
-            except Exception:
-                return None
+            # Keep api_msgs == saved_msgs verbatim (DS-V4.1 drop_thinking=False when tools present!)
+            asst_msg: dict[str, Any] = {"role": "assistant", "content": content, "tool_calls": tcalls}
+            if reasoning:
+                asst_msg["reasoning_content"] = reasoning
+            api_msgs.append(asst_msg)
+            saved_msgs.append(dict(asst_msg))
 
-            saved_msgs.append({"role": "assistant", "content": content, "reasoning_content": reasoning})
-            api_msgs.append({"role": "assistant", "content": content})
-
-            if call.get("tool") == "edit_file":
-                edit_calls += 1
-
-            tool_out, finished, had_err = await asyncio.to_thread(_exec_tool, td, call)
-            if had_err:
-                tool_errors += 1
-                if tool_errors > 1:  # reject thrashing episodes!
+            finished_now = False
+            for tc in tcalls:
+                fn = (tc.get("function") or {})
+                tname = str(fn.get("name") or "")
+                try:
+                    targs = json.loads(fn.get("arguments") or "{}")
+                except Exception:
+                    st_rec["rollouts"] += 1
+                    _flush_repo_status()
                     return None
+                call = {"tool": tname, **(targs if isinstance(targs, dict) else {})}
+                if tname == "edit_file":
+                    edit_calls += 1
+                tool_out, finished, had_err = await asyncio.to_thread(_exec_tool, td, call)
+                if had_err:
+                    tool_errors += 1
+                    if tool_errors > 1:
+                        st_rec["rollouts"] += 1
+                        _flush_repo_status()
+                        return None
+                tmsg = {"role": "tool", "tool_call_id": tc.get("id", f"call_{turn}"), "name": tname, "content": tool_out}
+                api_msgs.append(tmsg)
+                saved_msgs.append(tmsg)
+                if finished:
+                    finished_now = True
 
-            if finished:
-                # Grade BOTH public + hidden tests!
+            if finished_now:
                 ok_all, _ = await asyncio.to_thread(_run_pytest, td, task["hidden_tests"])
+                st_rec["rollouts"] += 1
                 if not ok_all or edit_calls == 0:
+                    _flush_repo_status()
                     return None
+                st_rec["m"] += 1
+                st_rec["valid_toks"] = sorted(st_rec["valid_toks"] + [total_comp_tok])
+                _flush_repo_status()
                 return {
                     "id": f"v3_repo_{task['task_id']}",
                     "task_id": task["task_id"],
@@ -282,14 +404,13 @@ async def run_one_episode(
                     "mode": "think",
                     "effort": 75,
                     "model": model,
+                    "tools": OPENAI_TOOLS,
                     "turns": turn + 1,
                     "edit_calls": edit_calls,
                     "tool_errors": tool_errors,
                     "completion_tokens": total_comp_tok,
                     "messages": saved_msgs,
                 }
-            api_msgs.append({"role": "user", "content": f"Tool output ({call.get('tool')}):\n{tool_out}"})
-            saved_msgs.append({"role": "user", "content": f"Tool output ({call.get('tool')}):\n{tool_out}"})
     return None
 
 
@@ -327,9 +448,12 @@ async def main_async(args: argparse.Namespace) -> None:
             best["rollouts_tried"] = args.m_target
             return best
 
+        # Process 1 repo at a time (m_target=4 episodes in parallel = exact 4 slots) so repos graduate every ~60s!
         kept = len(done_ids)
-        for fut in asyncio.as_completed([solve_repo(t) for t in todo]):
-            best = await fut
+        for task in todo:
+            best = await solve_repo(task)
+            _REPO_INFLIGHT.pop(f"[R2] {task['task_id']}", None)
+            _flush_repo_status()
             if best:
                 kept += 1
                 with out_path.open("a", encoding="utf-8") as f:
@@ -340,6 +464,8 @@ async def main_async(args: argparse.Namespace) -> None:
                     f"edits={best['edit_calls']} err={best['tool_errors']} tok={best['completion_tokens']}",
                     flush=True,
                 )
+            else:
+                print(f"[repo-agent] SKIP ({time.time()-t0:5.1f}s) | {task['task_id']} (0/{args.m_target} clean pass)", flush=True)
         print(f"[repo-agent] DONE: kept={kept}/{len(ALL_TASKS)} in {time.time()-t0:.1f}s", flush=True)
 
 

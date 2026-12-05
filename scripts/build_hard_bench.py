@@ -19,7 +19,7 @@ import sys
 import zlib
 from pathlib import Path
 
-WORK = Path("/Users/jordiposthumus/SparkSetup/dsv41-loop-train")
+WORK = Path(".")
 LCB6_PATH = WORK / "datasets/decontam/lcb/test6.jsonl"
 OUT_PATH = WORK / "grid_search/hard_bench_lcbv6.jsonl"
 

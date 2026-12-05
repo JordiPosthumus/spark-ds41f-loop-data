@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """v3 Order-Statistics Data-Gen Monitor UI (http://127.0.0.1:8767/).
 
-Live dark-mode dashboard inspecting `/Users/jordiposthumus/SparkSetup/dsv41-loop-train/v3_traces/`:
+Live dark-mode dashboard inspecting `./v3_traces/`:
   - Live progress, ETA, rolling problems/hr, Stock Thinking retention count, effort mix
   - Overall Median vs Bottom-5% Winner compression scatter plot
   - Currently In-Flight questions with live `m / 25` valid pass progress & live histogram
@@ -13,17 +13,42 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import statistics
 import time
+import urllib.request
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-WORK = Path("/Users/jordiposthumus/SparkSetup/dsv41-loop-train")
+WORK = Path(os.environ.get("LOOP_WORK_DIR", ".")).resolve()
 TRACE_DIR = WORK / "v3_traces"
 PORT = int(os.environ.get("V3_UI_PORT", "8767"))
+
+
+def _scrape_ring_metrics(port: int) -> dict[str, Any]:
+    out: dict[str, Any] = {"ok": False, "running": 0, "waiting": 0, "kv_pct": 0.0, "gen_tok": 0}
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/metrics", timeout=1.2) as r:
+            txt = r.read().decode("utf-8", errors="ignore")
+        m_run = re.search(r"vllm:num_requests_running\{[^}]*\}\s+([0-9.eE+-]+)", txt)
+        m_wait = re.search(r"vllm:num_requests_waiting\{[^}]*\}\s+([0-9.eE+-]+)", txt)
+        m_kv = re.search(r"vllm:kv_cache_usage_perc\{[^}]*\}\s+([0-9.eE+-]+)", txt)
+        m_gen = re.search(r"vllm:generation_tokens_total\{[^}]*\}\s+([0-9.eE+-]+)", txt)
+        out["ok"] = True
+        if m_run:
+            out["running"] = int(float(m_run.group(1)))
+        if m_wait:
+            out["waiting"] = int(float(m_wait.group(1)))
+        if m_kv:
+            out["kv_pct"] = round(float(m_kv.group(1)) * 100.0, 2)
+        if m_gen:
+            out["gen_tok"] = int(float(m_gen.group(1)))
+    except Exception:
+        pass
+    return out
 
 
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:
@@ -156,6 +181,154 @@ def _build_snapshot() -> dict[str, Any]:
     ret_rate_per_min = (len(ret_rows) / (elapsed_s / 60.0)) if (elapsed_s > 15 and len(ret_rows) > 0) else 0.0
     ret_eta_min = (max(0, ret_target - len(ret_rows)) / ret_rate_per_min) if ret_rate_per_min > 0.1 else None
 
+    cf_rows = _read_jsonl(TRACE_DIR / "v3_codeforces_stdin_verified.jsonl")
+    cf_dpo = _read_jsonl(TRACE_DIR / "v3_codeforces_stdin_dpo.jsonl")
+    repo_rows = _read_jsonl(TRACE_DIR / "v3_multifile_repo_agents.jsonl")
+    odmh_rows = _read_jsonl(TRACE_DIR / "v3_onpolicy_direct_multihop.jsonl")
+    odmh_dpo = _read_jsonl(TRACE_DIR / "v3_onpolicy_direct_multihop_dpo.jsonl")
+    hdmh_rows = _read_jsonl(TRACE_DIR / "v3_hard_direct_multihop.jsonl")
+    hdmh_dpo = _read_jsonl(TRACE_DIR / "v3_hard_direct_multihop_dpo.jsonl")
+    long_rows = _read_jsonl(TRACE_DIR / "v3_long_chain_verified.jsonl")
+    dpo_main = _read_jsonl(TRACE_DIR / "v3_dpo_pairs.jsonl")
+
+    # Add Ring 2 / MacDaddy completed items into the inspectable table too
+    for r in cf_rows:
+        wt = int(r.get("completion_tokens") or 0)
+        mt = int(r.get("median_passing_tokens") or wt)
+        mv = int(r.get("rollouts_passed") or 1)
+        nt = int(r.get("rollouts_tried") or mv)
+        msgs = r.get("messages") or []
+        items.append({
+            "id": r.get("id", "cf"),
+            "source": "v3_codeforces_stdin",
+            "effort": r.get("effort") or 75,
+            "track": r.get("pick_rule", "wilks+"),
+            "probes": f"r={r.get('rating','?')} {r.get('pick_rule','')}",
+            "m_valid": mv,
+            "rollouts": nt,
+            "pass_rate": float(r.get("pass_rate") or (mv / max(1, nt))),
+            "win_tok": wt,
+            "p10_tok": wt,
+            "med_tok": mt,
+            "iqr_tok": max(0, int(r.get("max_passing_tokens") or mt) - wt),
+            "compression": wt / max(1, mt),
+            "est_q": 1.0 / (mv + 1),
+            "p_bot5": 0.0,
+            "valid_toks": [wt, mt, int(r.get("max_passing_tokens") or mt)],
+            "verify": "stdin/stdout",
+            "finished_at": "",
+            "prompt_preview": str(msgs[0].get("content") or "")[:360] if msgs else "",
+        })
+    for r in repo_rows:
+        wt = int(r.get("completion_tokens") or 0)
+        mv = int(r.get("rollouts_passed") or 1)
+        nt = int(r.get("rollouts_tried") or 4)
+        msgs = r.get("messages") or []
+        items.append({
+            "id": r.get("id", "repo"),
+            "source": "v3_multifile_repo_agent",
+            "effort": r.get("effort") or 75,
+            "track": "agentic",
+            "probes": f"{r.get('turns',0)}t {r.get('edit_calls',0)} edits err={r.get('tool_errors',0)}",
+            "m_valid": mv,
+            "rollouts": nt,
+            "pass_rate": mv / max(1, nt),
+            "win_tok": wt,
+            "p10_tok": wt,
+            "med_tok": wt,
+            "iqr_tok": 0,
+            "compression": 1.0,
+            "est_q": 1.0 / (mv + 1),
+            "p_bot5": 0.0,
+            "valid_toks": [wt],
+            "verify": "pytest_pub+hid",
+            "finished_at": "",
+            "prompt_preview": str(msgs[1].get("content") or "")[:360] if len(msgs) > 1 else "",
+        })
+    for r in odmh_rows:
+        wt = int(r.get("completion_tokens") or 0)
+        mt = int(r.get("median_passing_tokens") or wt)
+        mv = int(r.get("rollouts_passed") or 1)
+        nt = int(r.get("rollouts_tried") or mv)
+        msgs = r.get("messages") or []
+        items.append({
+            "id": r.get("id", "odmh"),
+            "source": "v3_direct_multihop",
+            "effort": "Dir",
+            "track": "direct_wilks8",
+            "probes": f"{r.get('family','')} direct",
+            "m_valid": mv,
+            "rollouts": nt,
+            "pass_rate": mv / max(1, nt),
+            "win_tok": wt,
+            "p10_tok": wt,
+            "med_tok": mt,
+            "iqr_tok": max(0, int(r.get("max_passing_tokens") or mt) - wt),
+            "compression": wt / max(1, mt),
+            "est_q": 1.0 / (mv + 1),
+            "p_bot5": 0.0,
+            "valid_toks": [wt, mt, int(r.get("max_passing_tokens") or mt)],
+            "verify": "exact_final_line",
+            "finished_at": "",
+            "prompt_preview": str(msgs[0].get("content") or "")[:360] if msgs else "",
+        })
+
+    for r in hdmh_rows:
+        wt = int(r.get("completion_tokens") or 0)
+        mt = int(r.get("median_passing_tokens") or wt)
+        mv = int(r.get("rollouts_passed") or 1)
+        nt = int(r.get("rollouts_tried") or mv)
+        vtoks = r.get("valid_toks") or [wt, mt, int(r.get("max_passing_tokens") or mt)]
+        msgs = r.get("messages") or []
+        items.append({
+            "id": r.get("id", "hdmh"),
+            "source": "v3_hard_direct_multihop",
+            "effort": "Dir",
+            "track": "hard_direct_frontier",
+            "probes": f"{r.get('family','')} h={((r.get('meta') or {}).get('hops','?'))} ({int(round(mv*100/max(1,nt)))}%)",
+            "m_valid": mv,
+            "rollouts": nt,
+            "pass_rate": mv / max(1, nt),
+            "win_tok": wt,
+            "p10_tok": wt,
+            "med_tok": mt,
+            "iqr_tok": max(0, int(r.get("max_passing_tokens") or mt) - wt),
+            "compression": wt / max(1, mt),
+            "est_q": 1.0 / (mv + 1),
+            "p_bot5": 0.0,
+            "valid_toks": vtoks,
+            "verify": "exact_final_line",
+            "finished_at": "",
+            "prompt_preview": str(msgs[0].get("content") or "")[:360] if msgs else "",
+        })
+
+    ring1_m = _scrape_ring_metrics(18091)
+    ring2_m = _scrape_ring_metrics(18092)
+
+    merged_inflight: dict[str, Any] = {}
+    for k, v in (live.get("in_flight") or {}).items():
+        merged_inflight[f"[R1] {k}"] = dict(v)
+    for st_file in ("repo_live_status.json", "hard_direct_live_status.json", "cf_live_status.json"):
+        sp = TRACE_DIR / st_file
+        if sp.is_file():
+            try:
+                sd = json.loads(sp.read_text(encoding="utf-8"))
+                if time.time() - float(sd.get("updated_at") or 0) < 900:
+                    for k, v in (sd.get("in_flight") or {}).items():
+                        merged_inflight[k] = dict(v)
+            except Exception:
+                pass
+    if ring2_m.get("ok") and ring2_m.get("running", 0) > 0 and not any("cf_" in k for k in merged_inflight):
+        merged_inflight["[R2] Codeforces Hard stdin/stdout (active)"] = {
+            "kind": "codeforces",
+            "effort": 75,
+            "phase": f"sampling m=10 ({len(cf_rows)}/80 done · {ring2_m.get('running',0)}/16 R2 slots)",
+            "m": len(cf_rows),
+            "m_target": 80,
+            "rollouts": ring2_m.get("running", 0),
+            "valid_toks": [int(r.get("completion_tokens") or 0) for r in cf_rows[-10:] if r.get("completion_tokens")],
+        }
+
     return {
         "phase": live.get("phase", "idle"),
         "url": live.get("url", "http://127.0.0.1:30000/v1"),
@@ -163,7 +336,7 @@ def _build_snapshot() -> dict[str, Any]:
         "max_rollouts": int(live.get("max_rollouts") or 40),
         "max_keep_tokens": int(live.get("max_keep_tokens") or 10000),
         "concurrency": int(live.get("concurrency") or 12),
-        "kept": len(items),
+        "kept": len(kept_rows),
         "target_kept": target_kept,
         "failed": len(fail_rows),
         "easy_slop": len(slop_rows),
@@ -184,8 +357,18 @@ def _build_snapshot() -> dict[str, Any]:
         "avg_compression_pct": round((1.0 - statistics.mean(ratios)) * 100.0, 1) if ratios else 0.0,
         "eff_counts": dict(eff_counts),
         "source_counts": dict(source_counts),
-        "in_flight": live.get("in_flight") or {},
+        "in_flight": merged_inflight,
         "items": list(reversed(items)),
+        "macdaddy": {
+            "ring1": ring1_m,
+            "ring2": ring2_m,
+            "cf_kept": len(cf_rows), "cf_target": 80, "cf_dpo": len(cf_dpo),
+            "repo_kept": len(repo_rows), "repo_target": 24,
+            "odmh_kept": len(odmh_rows), "odmh_target": 48, "odmh_dpo": len(odmh_dpo),
+            "hdmh_kept": len(hdmh_rows), "hdmh_target": 32, "hdmh_dpo": len(hdmh_dpo),
+            "long_kept": len(long_rows), "long_target": 18,
+            "dpo_total": len(dpo_main) + len(cf_dpo) + len(odmh_dpo) + len(hdmh_dpo),
+        },
     }
 
 
@@ -273,7 +456,12 @@ HTML = r"""<!doctype html>
   </div>
 
   <div class="card">
-    <h2><span>Overall Progress</span><span id="p-pct" style="color:var(--accent);">0%</span></h2>
+    <h2><span>Dual-Ring MacDaddy Pipelines (100% On-Policy Stock T=1 · 2 StarGate Slots Free / Ring)</span><span id="md-rings" style="color:var(--green);">—</span></h2>
+    <div class="kpis" style="margin-bottom:0;" id="md-kpis"></div>
+  </div>
+
+  <div class="card">
+    <h2><span>Overall Ring 1 Progress</span><span id="p-pct" style="color:var(--accent);">0%</span></h2>
     <div class="prog-wrap"><div class="prog-bar" id="p-bar"></div></div>
   </div>
 
@@ -443,16 +631,17 @@ function drawScatter(items) {
 function drawCompDist(items) {
   const svg = document.getElementById("comp-svg");
   const sub = document.getElementById("comp-sub");
-  if (!items.length) {
-    svg.innerHTML = `<text x="270" y="64" fill="#6e7f99" text-anchor="middle" font-size="11">Waiting for certified questions...</text>`;
+  const valid = items.filter(it => (it.valid_toks || []).length >= 2);
+  if (!valid.length) {
+    svg.innerHTML = `<text x="270" y="64" fill="#6e7f99" text-anchor="middle" font-size="11">Waiting for multi-rollout questions...</text>`;
     sub.textContent = "";
     return;
   }
-  const cuts = items.map(it => Math.max(0, Math.min(90, (1 - it.compression) * 100)));
+  const cuts = valid.map(it => Math.max(0, Math.min(90, (1 - it.compression) * 100)));
   const sorted = [...cuts].sort((a,b) => a - b);
   const med = sorted[Math.floor(sorted.length / 2)];
   const p75 = sorted[Math.floor(sorted.length * 0.75)];
-  sub.textContent = `Med -${med.toFixed(0)}% · P75 -${p75.toFixed(0)}% (n=${items.length})`;
+  sub.textContent = `Med -${med.toFixed(0)}% · P75 -${p75.toFixed(0)}% (n=${valid.length})`;
   const W = 540, H = 120, pl = 34, pr = 14, pt = 14, pb = 24;
   const pw = W - pl - pr, ph = H - pt - pb;
   const nBins = 9; // 0-10, 10-20, ..., 80-90%
@@ -498,6 +687,18 @@ function render(d) {
     ? `Phase 1 (Stock Thinking Retention): ${pct}% (${d.ret_kept}/${d.ret_target}) — Hard Order-Stats start next!`
     : `Phase 2 (Hard Order-Stats): ${pct}% (${d.kept}/${d.target_kept})`;
   document.getElementById("p-bar").style.width = pct + "%";
+
+  const md = d.macdaddy || {};
+  const r1 = md.ring1 || {}, r2 = md.ring2 || {};
+  document.getElementById("md-rings").textContent =
+    `Ring 1 (:18091) ${r1.running ?? 0}/16 run (${r1.waiting ?? 0} wait · ${r1.kv_pct ?? 0}% KV)  |  Ring 2 (:18092) ${r2.running ?? 0}/16 run (${r2.waiting ?? 0} wait · ${r2.kv_pct ?? 0}% KV · ${((r2.gen_tok||0)/1000).toFixed(0)}k gen tok)`;
+  document.getElementById("md-kpis").innerHTML = `
+    <div class="kpi"><div class="k">Ring 1 · C11/C++20/Rust/TS/LC</div><div class="v" style="color:var(--accent);">${d.kept} / ${d.target_kept}</div><div class="s">Wilks m=20 · conc=14/16</div></div>
+    <div class="kpi"><div class="k">Ring 2 · Codeforces stdin/stdout</div><div class="v" style="color:var(--purple);">${md.cf_kept ?? 0} / ${md.cf_target ?? 80}</div><div class="s">Wilks+ m=10 · conc=10 · ${md.cf_dpo ?? 0} DPO</div></div>
+    <div class="kpi"><div class="k">Ring 2 · Multi-File Repo Agents</div><div class="v" style="color:var(--green);">${md.repo_kept ?? 0} / ${md.repo_target ?? 24}</div><div class="s">DONE · 0 tool err · 0 Agentic19 overlap</div></div>
+    <div class="kpi"><div class="k">Ring 2 · Hard Direct (10–15 hop)</div><div class="v" style="color:var(--cyan);">${md.hdmh_kept ?? 0} / ${md.hdmh_target ?? 32}</div><div class="s">conc=4 · +${md.odmh_kept ?? 48} base · ${(md.odmh_dpo ?? 0)+(md.hdmh_dpo ?? 0)} DPO</div></div>
+    <div class="kpi"><div class="k">Long-Chain 14k–28k &amp; Total DPO</div><div class="v" style="color:var(--amber);">${md.long_kept ?? 0} / ${md.long_target ?? 18}</div><div class="s">Queued · Total DPO pairs: <b>${md.dpo_total ?? 0}</b></div></div>
+  `;
 
   const ifEntries = Object.entries(d.in_flight || {});
   document.getElementById("if-cnt").textContent = isRetPhase ? `Phase 1 active (${d.ret_kept}/${d.ret_target})` : `${ifEntries.length} active`;

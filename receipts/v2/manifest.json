@@ -40,14 +40,14 @@
  "rows_sha256": "90c9c6a8bae10ef7846eba87e242c8391caaa017678dc3259c99e5d7aa130c5f",
  "tokenizer_sha256": "c90dfa01249db1be4245780a052ede752e1361c612ac6d08e2bdada7d599476b",
  "args": {
-  "tokenizer": "/Users/jordiposthumus/SparkSetup/dsv41-loop-train/model",
+  "tokenizer": "./model",
   "source": [
-   "traces:/Users/jordiposthumus/SparkSetup/dsv41-loop-train/loopdata_v2_staging/v2_traces.jsonl",
-   "agent:/Users/jordiposthumus/SparkSetup/dsv41-loop-train/loopdata_v2_staging/v2_agents.jsonl",
-   "ret:/Users/jordiposthumus/SparkSetup/dsv41-loop-train/loopdata_v2_staging/v2_ret.jsonl",
-   "luvette:/Users/jordiposthumus/SparkSetup/dsv41-loop-train/datasets/luvette/data/sft-all.jsonl:350"
+   "traces:./loopdata_v2_staging/v2_traces.jsonl",
+   "agent:./loopdata_v2_staging/v2_agents.jsonl",
+   "ret:./loopdata_v2_staging/v2_ret.jsonl",
+   "luvette:./datasets/luvette/data/sft-all.jsonl:350"
   ],
-  "out": "/Users/jordiposthumus/SparkSetup/dsv41-loop-train/loopdata_v2",
+  "out": "./loopdata_v2",
   "max_tokens": 32768,
   "min_answer_tokens": 2,
   "think_frac": 1.0,

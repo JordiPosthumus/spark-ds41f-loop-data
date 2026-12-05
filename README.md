@@ -85,16 +85,47 @@ on [`christopherowen/spark-ds41f`](https://github.com/christopherowen/spark-ds41
 - **Scripts:**
   - `scripts/gen_v3_concise_traces.py` — Pure `e=75` `m = 20` order-statistics + DPO sidecar trace factory
   - `scripts/gen_v3_classic_lit_ret.py` — Deterministic Classic Literature close-reading retention generator
-  - `scripts/build_loopdata_v3.py` — Wave 1/Wave 2 dataset builder with authentic effort-header & `<think>` preservation and SHA-256 `entries_v1` cache reuse
-  - `scripts/loop_dpo_train.py` — Standalone post-SFT length-normalized DPO + RPO + sparse top-k KL trainer for `mlx-stq-trainer`
-  - `scripts/v3_datagen_ui.py` — Live Order-Statistics Data-Gen Studio (`http://127.0.0.1:8767/`)
+  - `scripts/build_loopdata_v3.py` — Hardened dataset builder enforcing `effort=75` Standing Rule, pinned 48-row Golden Val Set (`0..47`), exact supervised token shares by category, cumulative epoch cap (`<= 2.0`), and SHA-256 cache reuse
+  - `scripts/loop_dpo_train.py` — Standalone 3-schema (multi-turn `TurnEncoder` + `loss_mask`, single-turn Direct, single-turn Thinking `e=75`) post-SFT length-normalized DPO + RPO + sparse top-k KL trainer with zero silent drops
+  - `scripts/bootstrap_ci.py` — Paired McNemar exact test, Wilson 95% CI, and 10,000-resample paired bootstrap CIs for Pass@1 AND continuous paired metrics (tokens-to-solve, equal-budget accuracy, tool errors)
+  - `scripts/regrade_lcb53_batched.py` — Deterministic single-sandbox batched stdin LiveCodeBench v6 regrader (eliminates macOS `sandboxd` TLE contention; SHA-256 input receipt)
+  - `scripts/diag_loop_mechanism.py` — Zero-retrain 7-condition uncontaminated loop mechanism ablation (`stock_t1`, `same_lora_t1`, `anchor_only_t2`, `gs_only_t2`, `gm_only_t2`, `loop2`, `loop3`) with paired per-row CIs
+  - `scripts/refit_mtp_main_proj.py` — Closed-form FP64 Ridge refit (`KL = 0`) of DeepSeek-V4.1 DSpark `mtp.0.main_proj` (`dspark_target_layer_ids = [37, 38, 39]`) + optional SVD low-rank adapter to recover speculative acceptance under looped inference
 
-## Grid Search Studio (`Depth × Omega × Effort × Temp`) & `v3` Procedural MIT Generators
+### 4. `v3_platinum_v41_b@350` Verified Benchmarks & Phase 2 Efficient Agenticism Factory (2026-12-05)
+- **Standing Rules:** [`STANDING_RULES.md`](STANDING_RULES.md) (100% native `effort=75` High for all thinking traces, `api_msgs == saved_msgs` raw un-stripped `reasoning_content` for multi-turn tools, 0 private data, zero-fork `spark-ds41f` PR #1357 compatibility).
+- **Tamper-Evident Regraded Receipts (`receipts/v3_platinum_v41_b/`):**
+  - **`lcb53 @ 64k` (`T=3, ω=0.30`):** **`48 / 53 (90.6%)`**, **`hard45 = 40 / 45 (88.9%)`**, `all33 = 31 / 33 (93.9%)`, `r13 = 12 / 13 (92.3%)`, `smoke4 = 4 / 4 (100.0%)`, `1` cap hit, `0` empty answers, `0` algorithmic TLEs (`raw_results_sha256: bbe347d5...`).
+  - **`Agentic19`:** `T=3, ω=0.30` = `5 / 19 (26.3%)` (ties `v4.1 T=3`, beats Stock `3/19`), `T=2, ω=0.0` = `3 / 19 (15.8%)` (motivating our Phase 2 multi-turn agentic upgrade & loop mechanism audit!).
+- **68-Task Clean-Room MIT DeepSeek Harness (`dsh`) + Nous Hermes Agent Factory (`v3_generators/`):**
+  - `dsh_hermes_harnesses.py` — Bit-exact wire renderers for both `dsh` (`read` XML + 50 KB / 2000-char caps, `edit` CRLF + `FS_AMBIGUOUS_EDIT`, `write`, `glob`, `grep` 250-cap, `bash`, `todo_write`) and Nous Hermes (`read_file`, `write_file` fail-closed JSON lint, `patch`, `search_files` dense grouping, `terminal`, `todo_list` `merge=true`), plus an isolated external mock `himalaya` CLI (`--help`/`--version`, multi-ID read, case-insensitive flags) and immutable test-file guards.
+  - `gen_dsh_hermes_agents.py` — Branch-and-Bound Agentic Wilks (`m=12`, waves of 4, `1.65×` wave-1 median pruning, prefix-cached decode-dominant cost `ct + 0.05 * pt`, causal-batch hazard detector, strict `0`-error clean SFT vs Same-Outcome Different-Process DPO sidecar, `TurnEncoder` bit-exact pre-gate).
+  - **68 tasks (`52 train + 16 strictly disjoint held-out eval`, 50/50 DSH/Hermes, ALL `effort=75`, `0` 13-gram hits):** `dsh_hermes_tasks_finance_legal.py`, `dsh_hermes_tasks_gamedev_swe.py`, `dsh_hermes_tasks_batch2_train.py`, `dsh_hermes_tasks_batch2_eval.py` covering Quant/IBKR/Kraken, Tax-Lot/SQLite/Idempotent Migrations, Multi-Doc Legal/Charter Waterfall, Mock `himalaya` CLI Ops, Three.js/Node 22 TS, C11 ASan/UBSan, Rust zero-`unsafe`, 50 KB read & >250 grep info-cap cliffs, 3-test failing-test triage, scope discipline under decoy pressure, and zero-tool restraint.
 
-- **`scripts/grid_search_ui.py`** — Self-contained dark-mode web dashboard (`http://127.0.0.1:8766/`) for sweeping **Loop Depth (`T ∈ {1,2,3,4}`)** × **Jason Titus's `LoopCD-Hidden` (`ω ∈ {0.0..0.4}`)** × **Reasoning Effort (`25/50/75/100`)** × **Temperature** with uncapped output budgets, optional automated Ring Two reboots, live Speed × Intelligence Pareto plots, and per-task deterministic verification.
+## Zero-Dependency Web UIs Included (`scripts/`)
+
+All three local dashboards use only the Python standard library (zero npm/React build, zero telemetry, 100% configurable via `LOOP_WORK_DIR` env var):
+
+1. **Data-Gen Studio UI (`scripts/v3_datagen_ui.py` — `http://127.0.0.1:8767/`):**
+   ```bash
+   LOOP_WORK_DIR=. V3_UI_PORT=8767 python3 scripts/v3_datagen_ui.py
+   ```
+   Live dark-mode order-statistics trace workbench: tracks live Wilks `L_(1)` vs Median compression scatter plots, rolling throughput & ETA, effort/domain mix, live `vLLM` KV-cache & active-slot meters, in-flight multi-rollout histograms, and clickable per-question empirical token-length distributions.
+2. **Live Training & Fleet Mission Control (`scripts/live_dashboard.py` — `http://127.0.0.1:8765/`):**
+   ```bash
+   LOOP_WORK_DIR=. python3 scripts/live_dashboard.py
+   ```
+   Auto-refreshing training monitor reading `runs/*/log.jsonl` and `v3_traces/live_status.json`: plots `T=1/T=2/T=3` NLL curves, `G0` control & `state_gain_t2` diagnostics, gate magnitudes (`gs_tanh`, `gm`), step timing, and live generator progress.
+3. **Grid Search Studio (`scripts/grid_search_ui.py` — `http://127.0.0.1:8766/`):**
+   Sweeps **Loop Depth (`T ∈ {1,2,3,4}`)** × **Jason Titus's `LoopCD-Hidden` (`ω ∈ {0.0..0.4}`)** × **Reasoning Effort (`25/50/75/100`)** × **Temperature** with uncapped output budgets, Speed × Intelligence Pareto plots, and per-task deterministic verification.
+
+## Additional `v3` Procedural MIT Generators & Evaluation Scripts
+
 - **`scripts/build_hard_bench.py`** — Builds a strictly decontaminated hard evaluation slice from **LiveCodeBench v6 Hard** (AtCoder stdin/stdout hidden test cases, MIT) + **12-Hop Zero-CoT Silent Multi-Hop** latent-state tasks.
 - **`scripts/sweep_loop_omega_effort.py`** — Two-stage CLI grid search pairing Jason's `tools/loop_eval.py` (teacher-forced offline `ω` sweep) with live endpoint sweeps.
 - **`v3_generators/`** — 100% MIT procedural prompt, deterministic verifier, and on-policy generators:
+  - `dsh_hermes_*` (`68` clean-room multi-turn DeepSeek Harness + Nous Hermes tasks, `52 train + 16 eval`, ALL `effort=75`)
+  - `gen_multifile_repo_agents.py` + `multifile_repo_tasks_part{1,2}.py` (multi-file autonomous SWE repo agents with full raw `reasoning_content` parity)
   - `gen_onpolicy_direct_multihop.py` (100% on-policy concise Direct multi-hop Wilks shortest-of-8 generator across variable tracking, pointer chasing, modular DAGs, and FSMs — replaces deprecated off-policy `gen_silent_multihop.py`)
   - `gen_c11_systems.py` + `gen_multilang_pack.py` (`56` MIT execution-verified systems tasks: `24` C11 ASan/UBSan + `10` C++20 ASan/UBSan + `12` zero-`unsafe` Rust + `10` Node22 TypeScript)
   - `gen_finance_trading.py` (Limit Order Book matching, compound backtest bug audits, CRR Binomial/Black-Scholes/Greeks)

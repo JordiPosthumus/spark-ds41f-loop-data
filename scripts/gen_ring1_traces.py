@@ -27,7 +27,7 @@ from pathlib import Path
 import httpx
 import pyarrow.parquet as pq
 
-TRAINER_TOOLS = Path("/Users/jordiposthumus/SparkSetup/mlx-stq-trainer/tools")
+TRAINER_TOOLS = Path("./mlx-stq-trainer/tools")
 sys.path.insert(0, str(TRAINER_TOOLS))
 import loop_decontam  # noqa: E402
 
@@ -462,10 +462,10 @@ async def run_all(args) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--base-url", default="http://192.168.100.215:8000")
+    ap.add_argument("--base-url", default="http://127.0.0.1:8000")
     ap.add_argument("--model", default="deepseek-v4.1-flash")
-    ap.add_argument("--datasets", default="/Users/jordiposthumus/SparkSetup/dsv41-loop-train/datasets")
-    ap.add_argument("--out", default="/Users/jordiposthumus/SparkSetup/dsv41-loop-train/ring1_traces")
+    ap.add_argument("--datasets", default="./datasets")
+    ap.add_argument("--out", default="./ring1_traces")
     ap.add_argument("--n-leetcode", type=int, default=550)
     ap.add_argument("--n-math", type=int, default=400)
     ap.add_argument("--n-gsm8k", type=int, default=200)

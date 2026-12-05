@@ -1,0 +1,28 @@
+{
+ "rows": "./loopdata_v3_macdaddy/rows.clean.jsonl",
+ "rows_sha256": "caf47172c729d610578ac45dcb5c1291faf9b92da7a3d843b08634c13437f959",
+ "source_rows": "./loopdata_v3_macdaddy/rows.jsonl",
+ "source_rows_sha256": "caf47172c729d610578ac45dcb5c1291faf9b92da7a3d843b08634c13437f959",
+ "n_in": 972,
+ "n_kept": 972,
+ "n_dropped": 0,
+ "threshold": 0.2,
+ "ngram": 13,
+ "bench": {
+  "humaneval": {
+   "n": 164,
+   "ids_sha256": "77da7ef3747c414099876a7a633bba803d6349f5387bfdfedc8f42a6ffc2e6c3"
+  },
+  "livecodebench": {
+   "n": 1124,
+   "ids_sha256": "d91c1ac1547246646ea2bbb2f4567f03f6086300a2e6c7128ffb2a94dfaed014"
+  },
+  "mbpp": {
+   "n": 378,
+   "ids_sha256": "95e6c77cfd1638c5ef7b8edf3a852bcc3d2c541445a5c047c2bc2bfd8f39dbb1"
+  }
+ },
+ "bench_repos": [],
+ "dropped": [],
+ "pass": true
+}

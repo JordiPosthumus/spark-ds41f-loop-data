@@ -31,7 +31,7 @@ from typing import Any
 
 import httpx
 
-WORK = Path("/Users/jordiposthumus/SparkSetup/dsv41-loop-train")
+WORK = Path(".")
 POOL_PATH = WORK / "v3_generators" / "out" / "codeforces_hard_pool.jsonl"
 OUT_TRACES = WORK / "v3_traces" / "v3_codeforces_stdin_verified.jsonl"
 OUT_DPO = WORK / "v3_traces" / "v3_codeforces_stdin_dpo.jsonl"

@@ -28,7 +28,7 @@ from pathlib import Path
 import httpx
 import pyarrow.parquet as pq
 
-WORK = Path("/Users/jordiposthumus/SparkSetup/dsv41-loop-train")
+WORK = Path(".")
 DS = WORK / "datasets"
 
 TOOL_SYSTEM = (
@@ -473,7 +473,7 @@ async def run_all(args) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--base-urls", default="http://192.168.100.215:8000,http://192.168.100.245:8000")
+    ap.add_argument("--base-urls", default="http://127.0.0.1:8000,http://127.0.0.1:8000")
     ap.add_argument("--model", default="deepseek-v4.1-flash")
     ap.add_argument("--out", default=str(WORK / "v2_traces"))
     ap.add_argument("--n-agent", type=int, default=200)

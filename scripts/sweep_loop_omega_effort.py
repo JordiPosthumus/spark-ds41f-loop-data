@@ -37,8 +37,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-WORK = Path("/Users/jordiposthumus/SparkSetup/dsv41-loop-train")
-TRAINER = Path("/Users/jordiposthumus/SparkSetup/mlx-stq-trainer")
+WORK = Path(".")
+TRAINER = Path("./mlx-stq-trainer")
 V3_DIR = WORK / "v3_generators"
 
 

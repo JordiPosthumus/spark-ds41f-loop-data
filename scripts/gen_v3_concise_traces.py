@@ -49,7 +49,7 @@ from typing import Any
 import httpx
 import pyarrow.parquet as pq
 
-WORK = Path("/Users/jordiposthumus/SparkSetup/dsv41-loop-train")
+WORK = Path(".")
 DS = WORK / "datasets"
 V3_DIR = WORK / "v3_generators"
 sys.path.insert(0, str(V3_DIR))
@@ -78,7 +78,7 @@ def load_benchmark_shingles() -> set[tuple[str, ...]]:
             r = json.loads(line)
             s |= shingles_13(r.get("question_content", "") + " " + r.get("question_title", ""))
             n_items += 1
-    lcb6_eval = Path("/Users/jordiposthumus/SparkSetup/dsv41-loop-eval/bench_data/problems_lcb60_plus.jsonl")
+    lcb6_eval = Path("../dsv41-loop-eval/bench_data/problems_lcb60_plus.jsonl")
     if lcb6_eval.is_file():
         for line in lcb6_eval.read_text(encoding="utf-8").split("\n"):
             if not line.strip():

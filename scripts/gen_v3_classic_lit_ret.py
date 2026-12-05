@@ -37,7 +37,7 @@ from typing import Any
 
 import httpx
 
-WORK = Path("/Users/jordiposthumus/SparkSetup/dsv41-loop-train")
+WORK = Path(".")
 GUTENBERG_DIR = WORK / "datasets" / "gutenberg"
 OUT_DIR = WORK / "v3_traces"
 

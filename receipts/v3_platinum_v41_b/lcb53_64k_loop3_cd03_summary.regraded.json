@@ -1,0 +1,172 @@
+{
+  "arm": "v3_plat350_64k_loop3_cd03",
+  "raw_results_sha256": "bbe347d524ea7f0479e0553f2c1cf7b1b0d875efc69f2e2206bb0d0f722b817d",
+  "regrade_method": "single_sandbox_batched_stdin_exact_lcb_eval",
+  "per_case_timeout_s": 10.0,
+  "regrade_wall_s": 48.9,
+  "raw_passed_before_regrade": 15,
+  "overall": {
+    "n": 53,
+    "pass": 48,
+    "pass_lenient": 48,
+    "pass_at_1": 0.9057,
+    "pass_pct": 90.6,
+    "cap_hits": 1,
+    "empty_answers": 0,
+    "total_tokens": 912202,
+    "mean_tokens": 17211.4,
+    "median_tokens": 15188,
+    "mean_tokens_passed": 15808.6,
+    "sum_req_wall_s": 69552.9,
+    "single_seq_tok_per_s": 13.12
+  },
+  "subsets": {
+    "lcb53": {
+      "n": 53,
+      "pass": 48,
+      "pass_lenient": 48,
+      "pass_at_1": 0.9057,
+      "pass_pct": 90.6,
+      "cap_hits": 1,
+      "empty_answers": 0,
+      "total_tokens": 912202,
+      "mean_tokens": 17211.4,
+      "median_tokens": 15188,
+      "mean_tokens_passed": 15808.6,
+      "sum_req_wall_s": 69552.9,
+      "single_seq_tok_per_s": 13.12
+    },
+    "hard45": {
+      "n": 45,
+      "pass": 40,
+      "pass_lenient": 40,
+      "pass_at_1": 0.8889,
+      "pass_pct": 88.9,
+      "cap_hits": 1,
+      "empty_answers": 0,
+      "total_tokens": 897848,
+      "mean_tokens": 19952.2,
+      "median_tokens": 15698,
+      "mean_tokens_passed": 18611.5,
+      "sum_req_wall_s": 68562.1,
+      "single_seq_tok_per_s": 13.1
+    },
+    "hard20_disjoint": {
+      "n": 20,
+      "pass": 17,
+      "pass_lenient": 17,
+      "pass_at_1": 0.85,
+      "pass_pct": 85.0,
+      "cap_hits": 0,
+      "empty_answers": 0,
+      "total_tokens": 317159,
+      "mean_tokens": 15858.0,
+      "median_tokens": 11284.5,
+      "mean_tokens_passed": 15433.1,
+      "sum_req_wall_s": 22358.6,
+      "single_seq_tok_per_s": 14.19
+    },
+    "all33": {
+      "n": 33,
+      "pass": 31,
+      "pass_lenient": 31,
+      "pass_at_1": 0.9394,
+      "pass_pct": 93.9,
+      "cap_hits": 1,
+      "empty_answers": 0,
+      "total_tokens": 595043,
+      "mean_tokens": 18031.6,
+      "median_tokens": 15418,
+      "mean_tokens_passed": 16014.5,
+      "sum_req_wall_s": 47194.3,
+      "single_seq_tok_per_s": 12.61
+    },
+    "lcb20": {
+      "n": 20,
+      "pass": 18,
+      "pass_lenient": 18,
+      "pass_at_1": 0.9,
+      "pass_pct": 90.0,
+      "cap_hits": 1,
+      "empty_answers": 0,
+      "total_tokens": 310723,
+      "mean_tokens": 15536.1,
+      "median_tokens": 5247.5,
+      "mean_tokens_passed": 11785,
+      "sum_req_wall_s": 26696.9,
+      "single_seq_tok_per_s": 11.64
+    },
+    "r13": {
+      "n": 13,
+      "pass": 12,
+      "pass_lenient": 12,
+      "pass_at_1": 0.9231,
+      "pass_pct": 92.3,
+      "cap_hits": 1,
+      "empty_answers": 0,
+      "total_tokens": 318855,
+      "mean_tokens": 24527.3,
+      "median_tokens": 19056,
+      "mean_tokens_passed": 21109.9,
+      "sum_req_wall_s": 25437.2,
+      "single_seq_tok_per_s": 12.53
+    },
+    "smoke4": {
+      "n": 4,
+      "pass": 4,
+      "pass_lenient": 4,
+      "pass_at_1": 1.0,
+      "pass_pct": 100.0,
+      "cap_hits": 0,
+      "empty_answers": 0,
+      "total_tokens": 105967,
+      "mean_tokens": 26491.8,
+      "median_tokens": 23788.5,
+      "mean_tokens_passed": 26491.8,
+      "sum_req_wall_s": 7493.2,
+      "single_seq_tok_per_s": 14.14
+    }
+  },
+  "failed_items": [
+    {
+      "question_id": "arc195_c",
+      "platform": "atcoder",
+      "difficulty": "hard",
+      "cap_hit": false,
+      "completion_tokens": 33057,
+      "regrade_reason": "wrong_answer"
+    },
+    {
+      "question_id": "abc392_f",
+      "platform": "atcoder",
+      "difficulty": "hard",
+      "cap_hit": false,
+      "completion_tokens": 3914,
+      "regrade_reason": "exc:IndexError:list assignment index out of range"
+    },
+    {
+      "question_id": "arc196_a",
+      "platform": "atcoder",
+      "difficulty": "hard",
+      "cap_hit": false,
+      "completion_tokens": 2676,
+      "regrade_reason": "wrong_answer"
+    },
+    {
+      "question_id": "arc194_e",
+      "platform": "atcoder",
+      "difficulty": "hard",
+      "cap_hit": true,
+      "completion_tokens": 65536,
+      "regrade_reason": "compile:SyntaxError:invalid syntax (<solution>, line 7)"
+    },
+    {
+      "question_id": "arc190_a",
+      "platform": "atcoder",
+      "difficulty": "hard",
+      "cap_hit": false,
+      "completion_tokens": 48207,
+      "regrade_reason": "wrong_answer"
+    }
+  ]
+}

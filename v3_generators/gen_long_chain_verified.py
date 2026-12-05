@@ -29,7 +29,7 @@ from typing import Any
 
 import httpx
 
-WORK = Path("/Users/jordiposthumus/SparkSetup/dsv41-loop-train")
+WORK = Path(".")
 sys.path.insert(0, str(WORK / "scripts"))
 from gen_v2_adaptive_bon import extract_python_code, is_clean_gradeable_math, verify_leetcode, verify_math  # noqa: E402
 

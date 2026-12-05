@@ -29,7 +29,7 @@ SCRIPTS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS_DIR))
 from gen_v2_adaptive_bon import extract_python_code, is_clean_gradeable_math, verify_leetcode, verify_math  # noqa: E402
 
-WORK = Path("/Users/jordiposthumus/SparkSetup/dsv41-loop-train")
+WORK = Path(".")
 DEFAULT_DIR = WORK / "v2_traces"
 
 
@@ -175,7 +175,7 @@ async def run_long_horizon(args: argparse.Namespace) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", default=str(DEFAULT_DIR))
-    ap.add_argument("--base-urls", default="http://192.168.100.215:8000,http://192.168.100.245:8000")
+    ap.add_argument("--base-urls", default="http://127.0.0.1:8000,http://127.0.0.1:8000")
     ap.add_argument("--model", default="deepseek-v4.1-flash")
     ap.add_argument("--max-tokens", type=int, default=32768)
     ap.add_argument("--k", type=int, default=4)

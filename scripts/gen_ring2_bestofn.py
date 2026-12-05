@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Ring Two 'Scrumdiddlyupmcios' Best-of-N Verified Trace Generator (100% MIT / Apache-2.0).
 
-Targets Ring Two (stock depth=1, http://192.168.100.245:8000) to generate the highest-IQ,
+Targets Ring Two (stock depth=1, http://127.0.0.1:8000) to generate the highest-IQ,
 cleanest, zero-contamination training buckets specifically tailored to recurrent-depth loops:
 
   1. Best-of-4 Verified `LeetCode Hard & Medium` (Apache-2.0, disjoint from Ring One IDs):
@@ -343,7 +343,7 @@ async def run_all(args) -> None:
     if seen_path.exists():
         done_ids = {l.strip() for l in seen_path.read_text().split("\n") if l.strip()}
     # Also exclude IDs already queued on Ring One so both rings cover strictly disjoint problems!
-    r1_seen = Path("/Users/jordiposthumus/SparkSetup/dsv41-loop-train/ring1_traces/ring1_attempted_ids.txt")
+    r1_seen = Path("./ring1_traces/ring1_attempted_ids.txt")
     r1_ids = {l.strip() for l in r1_seen.read_text().split("\n") if l.strip()} if r1_seen.exists() else set()
 
     idx = G1.build_decontam_index(data_dir / "decontam")
@@ -556,10 +556,10 @@ async def run_all(args) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--base-url", default="http://192.168.100.245:8000")
+    ap.add_argument("--base-url", default="http://127.0.0.1:8000")
     ap.add_argument("--model", default="deepseek-v4.1-flash")
-    ap.add_argument("--datasets", default="/Users/jordiposthumus/SparkSetup/dsv41-loop-train/datasets")
-    ap.add_argument("--out", default="/Users/jordiposthumus/SparkSetup/dsv41-loop-train/ring2_traces")
+    ap.add_argument("--datasets", default="./datasets")
+    ap.add_argument("--out", default="./ring2_traces")
     ap.add_argument("--n-leetcode-bon", type=int, default=160)
     ap.add_argument("--n-math-bon", type=int, default=140)
     ap.add_argument("--n-syntrace", type=int, default=120)

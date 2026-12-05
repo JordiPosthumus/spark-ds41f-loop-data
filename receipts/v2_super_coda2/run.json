@@ -1,11 +1,11 @@
 {
  "args": {
-  "pack": "/Users/jordiposthumus/SparkSetup/dsv41-loop-train/model",
-  "entries": "/Users/jordiposthumus/SparkSetup/dsv41-loop-train/entries_v1",
+  "pack": "./model",
+  "entries": "./entries_v1",
   "rows": [
-   "/Users/jordiposthumus/SparkSetup/dsv41-loop-train/loopdata_v2/rows.clean.jsonl"
+   "./loopdata_v2/rows.clean.jsonl"
   ],
-  "out": "/Users/jordiposthumus/SparkSetup/dsv41-loop-train/runs/v2_super_coda2",
+  "out": "./runs/v2_super_coda2",
   "core": "24-35",
   "max_train_passes": 4,
   "t2_prob": 0.55,

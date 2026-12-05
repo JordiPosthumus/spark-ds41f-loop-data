@@ -1,0 +1,18 @@
+{
+  "arm": "v3_plat350_loop3_cd03",
+  "benchmark": "agentic16_multistep_repo_debug",
+  "n": 19,
+  "pass": 5,
+  "pass_at_1": 0.2632,
+  "pass_pct": 26.3,
+  "public_pass": 5,
+  "finished_cleanly": 0,
+  "mean_turns": 8.0,
+  "tool_call_validity_rate": 0.625,
+  "total_tokens": 128387,
+  "mean_tokens": 6757.2,
+  "median_tokens": 5038,
+  "batch_wall_s": 975.6,
+  "effective_batch_tok_per_s": 131.6,
+  "single_turn_equiv_tok_per_s": 16.7
+}

@@ -1,7 +1,7 @@
 {
- "rows": "/Users/jordiposthumus/SparkSetup/dsv41-loop-train/loopdata_v3a/rows.clean.jsonl",
+ "rows": "./loopdata_v3a/rows.clean.jsonl",
  "rows_sha256": "fa025df745731e2c9ad42ca75710ecc14a8b8eb5abefd1b06d06a99adfd5e58e",
- "source_rows": "/Users/jordiposthumus/SparkSetup/dsv41-loop-train/loopdata_v3a/rows.jsonl",
+ "source_rows": "./loopdata_v3a/rows.jsonl",
  "source_rows_sha256": "fa025df745731e2c9ad42ca75710ecc14a8b8eb5abefd1b06d06a99adfd5e58e",
  "n_in": 803,
  "n_kept": 803,

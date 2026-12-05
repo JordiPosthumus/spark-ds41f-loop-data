@@ -2177,25 +2177,25 @@
   {
    "name": "T1_adapter",
    "kind": "loop",
-   "path": "/Users/jordiposthumus/SparkSetup/dsv41-loop-train/runs/v2_super_coda2/ckpt/step-000600",
+   "path": "./runs/v2_super_coda2/ckpt/step-000600",
    "T": 1
   },
   {
    "name": "T2_gates0",
    "kind": "loop0",
-   "path": "/Users/jordiposthumus/SparkSetup/dsv41-loop-train/runs/v2_super_coda2/ckpt/step-000600",
+   "path": "./runs/v2_super_coda2/ckpt/step-000600",
    "T": 2
   },
   {
    "name": "T2_w0.00",
    "kind": "loop",
-   "path": "/Users/jordiposthumus/SparkSetup/dsv41-loop-train/runs/v2_super_coda2/ckpt/step-000600",
+   "path": "./runs/v2_super_coda2/ckpt/step-000600",
    "T": 2
   },
   {
    "name": "T2_w0.15",
    "kind": "loopcd",
-   "path": "/Users/jordiposthumus/SparkSetup/dsv41-loop-train/runs/v2_super_coda2/ckpt/step-000600",
+   "path": "./runs/v2_super_coda2/ckpt/step-000600",
    "T": 2,
    "omega": 0.15,
    "ref": "prev"
@@ -2203,7 +2203,7 @@
   {
    "name": "T2_w0.25",
    "kind": "loopcd",
-   "path": "/Users/jordiposthumus/SparkSetup/dsv41-loop-train/runs/v2_super_coda2/ckpt/step-000600",
+   "path": "./runs/v2_super_coda2/ckpt/step-000600",
    "T": 2,
    "omega": 0.25,
    "ref": "prev"
@@ -2211,7 +2211,7 @@
   {
    "name": "T2_w0.35",
    "kind": "loopcd",
-   "path": "/Users/jordiposthumus/SparkSetup/dsv41-loop-train/runs/v2_super_coda2/ckpt/step-000600",
+   "path": "./runs/v2_super_coda2/ckpt/step-000600",
    "T": 2,
    "omega": 0.35,
    "ref": "prev"
@@ -2219,13 +2219,13 @@
   {
    "name": "T3_w0.00",
    "kind": "loop",
-   "path": "/Users/jordiposthumus/SparkSetup/dsv41-loop-train/runs/v2_super_coda2/ckpt/step-000600",
+   "path": "./runs/v2_super_coda2/ckpt/step-000600",
    "T": 3
   },
   {
    "name": "T3_w0.20",
    "kind": "loopcd",
-   "path": "/Users/jordiposthumus/SparkSetup/dsv41-loop-train/runs/v2_super_coda2/ckpt/step-000600",
+   "path": "./runs/v2_super_coda2/ckpt/step-000600",
    "T": 3,
    "omega": 0.2,
    "ref": "prev"
@@ -2233,20 +2233,20 @@
   {
    "name": "T4_w0.00",
    "kind": "loop",
-   "path": "/Users/jordiposthumus/SparkSetup/dsv41-loop-train/runs/v2_super_coda2/ckpt/step-000600",
+   "path": "./runs/v2_super_coda2/ckpt/step-000600",
    "T": 4
   },
   {
    "name": "T4_w0.20",
    "kind": "loopcd",
-   "path": "/Users/jordiposthumus/SparkSetup/dsv41-loop-train/runs/v2_super_coda2/ckpt/step-000600",
+   "path": "./runs/v2_super_coda2/ckpt/step-000600",
    "T": 4,
    "omega": 0.2,
    "ref": "prev"
   }
  ],
  "items": {
-  "path": "/Users/jordiposthumus/SparkSetup/dsv41-loop-train/runs/v2_super_coda2/omega_sweep_val48_items.jsonl",
+  "path": "./runs/v2_super_coda2/omega_sweep_val48_items.jsonl",
   "sha256": "31180c7b9488570c8d3003942c7c23983ebc29fd0fe3bf3aebeb565c0e586dc7",
   "n": 48
  },

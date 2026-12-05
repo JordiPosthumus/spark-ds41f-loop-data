@@ -1,0 +1,54 @@
+{
+  "rows": 972,
+  "new_entries_to_cache": 245,
+  "reused_cached": 727,
+  "by_bucket": {
+    "v3_hard_wilks20": 350,
+    "v3_onpolicy_direct_multihop": 48,
+    "v2_tle_to_ac_opt": 22,
+    "v2_multi_fn_bug_repair": 17,
+    "v2_stateful_direct_clean": 24,
+    "v2_stateful_think_e50": 24,
+    "v2_c_asan": 21,
+    "long_horizon_12k_plus": 7,
+    "v3_multifile_repo_agents": 24,
+    "v3_hard_direct_multihop": 32,
+    "v3_codeforces_hard_stdin": 44,
+    "v3_systems_extra": 10,
+    "v2_mit_agent_e75_disjoint": 109,
+    "v2_direct_ret_clean": 120,
+    "v3_stock_thinking_ret_clean": 80,
+    "v3_classic_lit_ret": 40
+  },
+  "agent_multi_tool_kept": 25,
+  "dropped": {
+    "long_horizon_too_short": 10,
+    "agent_lc_dup": 47,
+    "direct_ret_hygiene": 5,
+    "direct_ret_short": 4,
+    "stock_ret_hygiene": 6
+  },
+  "kind_mode": {
+    "sup:think": 594,
+    "ret:direct": 120,
+    "sup:direct": 138,
+    "ret:think": 120
+  },
+  "effort_counts": {
+    "75": 608,
+    "None": 258,
+    "50": 105,
+    "100": 1
+  },
+  "min_sup_tokens_actual": 30,
+  "tokens": {
+    "median": 1276,
+    "p90": 4445,
+    "max": 19973,
+    "total": 2026010
+  },
+  "supervised_tokens": 1387223,
+  "est_new_entry_gb": 35.4,
+  "rows_sha256": "caf47172c729d610578ac45dcb5c1291faf9b92da7a3d843b08634c13437f959",
+  "tokenizer_sha256": "c90dfa01249db1be4245780a052ede752e1361c612ac6d08e2bdada7d599476b"
+}

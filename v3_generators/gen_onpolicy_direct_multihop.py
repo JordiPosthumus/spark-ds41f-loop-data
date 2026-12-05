@@ -37,7 +37,7 @@ import httpx
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gen_silent_multihop as GSM  # noqa: E402
 
-WORK = Path("/Users/jordiposthumus/SparkSetup/dsv41-loop-train")
+WORK = Path(".")
 DEFAULT_OUT = WORK / "v3_traces" / "v3_onpolicy_direct_multihop.jsonl"
 DEFAULT_DPO = WORK / "v3_traces" / "v3_onpolicy_direct_multihop_dpo.jsonl"
 

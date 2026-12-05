@@ -33,7 +33,7 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx
 
-WORK = Path("/Users/jordiposthumus/SparkSetup/dsv41-loop-train")
+WORK = Path(".")
 V3_DIR = WORK / "v3_generators"
 OUT_DIR = WORK / "grid_search"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -203,7 +203,7 @@ def _verify_task(task: dict[str, Any], content: str) -> tuple[bool, str]:
 def _switch_ring2_depth_omega(depth: int, omega: float) -> tuple[bool, str]:
     _log(f"Switching Ring Two -> Loop={depth}, ω={omega:.2f} (~110s boot)...")
     cmd = [
-        "ssh", "jordi@192.168.100.245",
+        "ssh", "jordi@127.0.0.1",
         (
             f"set -e; cd ~/spark-c78; "
             f"python3 -c 'import json; "
@@ -212,8 +212,8 @@ def _switch_ring2_depth_omega(depth: int, omega: float) -> tuple[bool, str]:
             f"c[\"set\"][\"environment\"][\"VLLM_DS41_LOOP_DEPTH\"]=\"{depth}\"; "
             f"c[\"set\"][\"environment\"][\"VLLM_DS41_LOOP_CD_OMEGA\"]=\"{omega:.2f}\"; "
             f"json.dump(c, open(\"config/site-c78-loop-grid.local.json\", \"w\"), indent=1)'; "
-            f"scp config/site-c78-loop-grid.local.json jordi@192.168.100.252:~/spark-c78/config/site-c78-loop-grid.local.json; "
-            f"scp config/site-c78-loop-grid.local.json jordi@192.168.100.247:~/spark-c78/config/site-c78-loop-grid.local.json; "
+            f"scp config/site-c78-loop-grid.local.json jordi@127.0.0.1:~/spark-c78/config/site-c78-loop-grid.local.json; "
+            f"scp config/site-c78-loop-grid.local.json jordi@127.0.0.1:~/spark-c78/config/site-c78-loop-grid.local.json; "
             f"./bin/spark --cluster-config config/site-c78-loop-grid.local.json cluster stop --apply; "
             f"./bin/spark --cluster-config config/site-c78-loop-grid.local.json cluster start --apply --replace"
         ),

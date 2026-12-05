@@ -8,11 +8,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-TRAINER = Path("/Users/jordiposthumus/SparkSetup/mlx-stq-trainer")
+TRAINER = Path("./mlx-stq-trainer")
 PY = str(TRAINER / ".venv/bin/python")
-WORK = Path("/Users/jordiposthumus/SparkSetup/dsv41-loop-train")
+WORK = Path(".")
 OUT = WORK / "loopdata_v1"
-REPO = Path("/Users/jordiposthumus/SparkSetup/spark-ds41f-loop-data")
+REPO = Path("../spark-ds41f-loop-data")
 
 
 def run(cmd: list[str]) -> None:

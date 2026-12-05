@@ -27,12 +27,12 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-WORK = Path("/Users/jordiposthumus/SparkSetup/dsv41-loop-train")
-TRAINER = Path("/Users/jordiposthumus/SparkSetup/mlx-stq-trainer")
+WORK = Path(".")
+TRAINER = Path("./mlx-stq-trainer")
 V2_DIR = WORK / "v2_traces"
 OUT_DIR = WORK / "loopdata_v2"
 STAGING_DIR = OUT_DIR / "staging"
-JORDIBENCH_DIR = Path("/Users/jordiposthumus/JordiBench")
+JORDIBENCH_DIR = Path("~/JordiBench")
 
 BAD_USER_RE = re.compile(
     r"(if you can share|i can help|let me know if you|happy to help|here is a breakdown|"

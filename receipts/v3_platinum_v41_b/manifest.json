@@ -1,0 +1,49 @@
+{
+  "rows": 683,
+  "new_entries_to_cache": 72,
+  "reused_cached": 611,
+  "by_bucket": {
+    "v3_hard_wilks20": 224,
+    "v3_onpolicy_direct_multihop": 48,
+    "v2_tle_to_ac_opt": 22,
+    "v2_multi_fn_bug_repair": 17,
+    "v2_stateful_direct_clean": 24,
+    "v2_stateful_think_e50": 24,
+    "v2_c_asan": 21,
+    "long_horizon_12k_plus": 3,
+    "v2_mit_agent_e75_disjoint": 120,
+    "v2_direct_ret_clean": 90,
+    "v3_stock_thinking_ret_clean": 60,
+    "v3_classic_lit_ret": 30
+  },
+  "agent_multi_tool_kept": 33,
+  "dropped": {
+    "long_horizon_too_short": 10,
+    "agent_lc_dup": 28,
+    "direct_ret_hygiene": 5,
+    "direct_ret_short": 4,
+    "stock_ret_hygiene": 6
+  },
+  "kind_mode": {
+    "ret:direct": 90,
+    "sup:think": 397,
+    "sup:direct": 106,
+    "ret:think": 90
+  },
+  "effort_counts": {
+    "None": 196,
+    "75": 416,
+    "50": 71
+  },
+  "min_sup_tokens_actual": 39,
+  "tokens": {
+    "median": 1259,
+    "p90": 3305,
+    "max": 19966,
+    "total": 1168221
+  },
+  "supervised_tokens": 710924,
+  "est_new_entry_gb": 5.2,
+  "rows_sha256": "0ad982be74e773588e4bd5fde406906a4db9fcd1d4771672b5b390bfb520a43e",
+  "tokenizer_sha256": "c90dfa01249db1be4245780a052ede752e1361c612ac6d08e2bdada7d599476b"
+}

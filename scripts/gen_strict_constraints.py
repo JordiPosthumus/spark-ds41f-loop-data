@@ -465,9 +465,9 @@ async def run_all(args) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--base-url", default="http://192.168.100.215:8000")
+    ap.add_argument("--base-url", default="http://127.0.0.1:8000")
     ap.add_argument("--model", default="deepseek-v4.1-flash")
-    ap.add_argument("--out", default="/Users/jordiposthumus/SparkSetup/dsv41-loop-train/strict_traces/strict_constraints.jsonl")
+    ap.add_argument("--out", default="./strict_traces/strict_constraints.jsonl")
     ap.add_argument("--k", type=int, default=4)
     ap.add_argument("--concurrency", type=int, default=6)
     args = ap.parse_args()

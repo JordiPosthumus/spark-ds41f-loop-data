@@ -34,7 +34,7 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 import gen_ring1_traces as G1  # noqa: E402
 import gen_ring2_bestofn as G2  # noqa: E402
 
-CAD_PYTHON = "/Users/jordiposthumus/CAD/.venv/bin/python"
+CAD_PYTHON = "~/CAD/.venv/bin/python"
 
 
 def build_cad_specs() -> list[dict]:
@@ -370,9 +370,9 @@ async def run_all(args) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--base-url", default="http://192.168.100.245:8000")
+    ap.add_argument("--base-url", default="http://127.0.0.1:8000")
     ap.add_argument("--model", default="deepseek-v4.1-flash")
-    ap.add_argument("--out", default="/Users/jordiposthumus/SparkSetup/dsv41-loop-train/cad_traces/cad_build123d_verified.jsonl")
+    ap.add_argument("--out", default="./cad_traces/cad_build123d_verified.jsonl")
     ap.add_argument("--k", type=int, default=4)
     ap.add_argument("--concurrency", type=int, default=4)
     ap.add_argument("--seed", type=int, default=3000)

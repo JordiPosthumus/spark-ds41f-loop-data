@@ -20,7 +20,7 @@ from typing import Any
 
 from datasets import load_dataset
 
-WORK = Path("/Users/jordiposthumus/SparkSetup/dsv41-loop-train")
+WORK = Path(".")
 OUT = WORK / "v3_generators" / "out" / "codeforces_hard_pool.jsonl"
 
 WORD_RE = re.compile(r"[a-z0-9_]+")
@@ -51,7 +51,7 @@ def load_bench_ngrams() -> set[tuple[str, ...]]:
                 grams |= word_13grams(str(r.get("prompt") or r.get("text") or ""))
     # Agentic19 / JordiBench if present
     for extra in (
-        Path("/Users/jordiposthumus/SparkSetup/mlx-stq-trainer/tools/bench/agentic_tool_eval.py"),
+        Path("./mlx-stq-trainer/tools/bench/agentic_tool_eval.py"),
     ):
         if extra.is_file():
             grams |= word_13grams(extra.read_text(encoding="utf-8"))
