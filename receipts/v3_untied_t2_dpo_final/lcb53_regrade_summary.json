@@ -1,0 +1,163 @@
+{
+  "arm": "v3untied_final_d2_w000",
+  "raw_results_sha256": "c72b5785eb2366aee2b49b11c3dee3efe667129ce530f180cc9c671ac453be58",
+  "regrade_method": "single_sandbox_batched_stdin_exact_lcb_eval",
+  "per_case_timeout_s": 10.0,
+  "raw_passed_before_regrade": 45,
+  "overall": {
+    "n": 53,
+    "pass": 47,
+    "pass_lenient": 47,
+    "pass_at_1": 0.8868,
+    "pass_pct": 88.7,
+    "cap_hits": 2,
+    "empty_answers": 2,
+    "total_tokens": 955017,
+    "mean_tokens": 18019.2,
+    "median_tokens": 17244,
+    "mean_tokens_passed": 15657.1
+  },
+  "subsets": {
+    "lcb53": {
+      "n": 53,
+      "pass": 47,
+      "pass_lenient": 47,
+      "pass_at_1": 0.8868,
+      "pass_pct": 88.7,
+      "cap_hits": 2,
+      "empty_answers": 2,
+      "total_tokens": 955017,
+      "mean_tokens": 18019.2,
+      "median_tokens": 17244,
+      "mean_tokens_passed": 15657.1
+    },
+    "hard45": {
+      "n": 45,
+      "pass": 39,
+      "pass_lenient": 39,
+      "pass_at_1": 0.8667,
+      "pass_pct": 86.7,
+      "cap_hits": 2,
+      "empty_answers": 2,
+      "total_tokens": 940590,
+      "mean_tokens": 20902,
+      "median_tokens": 18968,
+      "mean_tokens_passed": 18498.8
+    },
+    "hard20_disjoint": {
+      "n": 20,
+      "pass": 15,
+      "pass_lenient": 15,
+      "pass_at_1": 0.75,
+      "pass_pct": 75.0,
+      "cap_hits": 1,
+      "empty_answers": 1,
+      "total_tokens": 363473,
+      "mean_tokens": 18173.7,
+      "median_tokens": 13567.0,
+      "mean_tokens_passed": 13991.6
+    },
+    "all33": {
+      "n": 33,
+      "pass": 32,
+      "pass_lenient": 32,
+      "pass_at_1": 0.9697,
+      "pass_pct": 97.0,
+      "cap_hits": 1,
+      "empty_answers": 1,
+      "total_tokens": 591544,
+      "mean_tokens": 17925.6,
+      "median_tokens": 17981,
+      "mean_tokens_passed": 16437.8
+    },
+    "lcb20": {
+      "n": 20,
+      "pass": 19,
+      "pass_lenient": 19,
+      "pass_at_1": 0.95,
+      "pass_pct": 95.0,
+      "cap_hits": 1,
+      "empty_answers": 1,
+      "total_tokens": 303371,
+      "mean_tokens": 15168.5,
+      "median_tokens": 5065.0,
+      "mean_tokens_passed": 12517.6
+    },
+    "r13": {
+      "n": 13,
+      "pass": 13,
+      "pass_lenient": 13,
+      "pass_at_1": 1.0,
+      "pass_pct": 100.0,
+      "cap_hits": 0,
+      "empty_answers": 0,
+      "total_tokens": 322328,
+      "mean_tokens": 24794.5,
+      "median_tokens": 22051,
+      "mean_tokens_passed": 24794.5
+    },
+    "smoke4": {
+      "n": 4,
+      "pass": 4,
+      "pass_lenient": 4,
+      "pass_at_1": 1.0,
+      "pass_pct": 100.0,
+      "cap_hits": 0,
+      "empty_answers": 0,
+      "total_tokens": 97745,
+      "mean_tokens": 24436.2,
+      "median_tokens": 23295.5,
+      "mean_tokens_passed": 24436.2
+    }
+  },
+  "failed_items": [
+    {
+      "question_id": "abc392_f",
+      "platform": "atcoder",
+      "difficulty": "hard",
+      "cap_hit": false,
+      "completion_tokens": 1269,
+      "regrade_reason": "exc:IndexError:list assignment index out of range"
+    },
+    {
+      "question_id": "abc398_f",
+      "platform": "atcoder",
+      "difficulty": "hard",
+      "cap_hit": false,
+      "completion_tokens": 1600,
+      "regrade_reason": "wrong_answer"
+    },
+    {
+      "question_id": "abc399_e",
+      "platform": "atcoder",
+      "difficulty": "hard",
+      "cap_hit": false,
+      "completion_tokens": 27665,
+      "regrade_reason": "wrong_answer"
+    },
+    {
+      "question_id": "arc190_a",
+      "platform": "atcoder",
+      "difficulty": "hard",
+      "cap_hit": false,
+      "completion_tokens": 57529,
+      "regrade_reason": "wrong_answer"
+    },
+    {
+      "question_id": "arc196_d",
+      "platform": "atcoder",
+      "difficulty": "hard",
+      "cap_hit": true,
+      "completion_tokens": 65536,
+      "regrade_reason": "no_code"
+    },
+    {
+      "question_id": "arc196_c",
+      "platform": "atcoder",
+      "difficulty": "hard",
+      "cap_hit": true,
+      "completion_tokens": 65536,
+      "regrade_reason": "no_code"
+    }
+  ]
+}

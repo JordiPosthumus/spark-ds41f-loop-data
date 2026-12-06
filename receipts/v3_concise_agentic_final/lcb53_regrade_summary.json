@@ -1,0 +1,147 @@
+{
+  "arm": "v3concise_final_d2_w000",
+  "raw_results_sha256": "ee17b1195bceaeaa33f3a49594d2abeedf04342584b139063690920114d6ecf5",
+  "regrade_method": "single_sandbox_batched_stdin_exact_lcb_eval",
+  "per_case_timeout_s": 10.0,
+  "raw_passed_before_regrade": 48,
+  "overall": {
+    "n": 53,
+    "pass": 49,
+    "pass_lenient": 49,
+    "pass_at_1": 0.9245,
+    "pass_pct": 92.5,
+    "cap_hits": 1,
+    "empty_answers": 1,
+    "total_tokens": 815245,
+    "mean_tokens": 15382.0,
+    "median_tokens": 12556,
+    "mean_tokens_passed": 14761.5
+  },
+  "subsets": {
+    "lcb53": {
+      "n": 53,
+      "pass": 49,
+      "pass_lenient": 49,
+      "pass_at_1": 0.9245,
+      "pass_pct": 92.5,
+      "cap_hits": 1,
+      "empty_answers": 1,
+      "total_tokens": 815245,
+      "mean_tokens": 15382.0,
+      "median_tokens": 12556,
+      "mean_tokens_passed": 14761.5
+    },
+    "hard45": {
+      "n": 45,
+      "pass": 41,
+      "pass_lenient": 41,
+      "pass_at_1": 0.9111,
+      "pass_pct": 91.1,
+      "cap_hits": 1,
+      "empty_answers": 1,
+      "total_tokens": 807626,
+      "mean_tokens": 17947.2,
+      "median_tokens": 15184,
+      "mean_tokens_passed": 17456.0
+    },
+    "hard20_disjoint": {
+      "n": 20,
+      "pass": 17,
+      "pass_lenient": 17,
+      "pass_at_1": 0.85,
+      "pass_pct": 85.0,
+      "cap_hits": 1,
+      "empty_answers": 1,
+      "total_tokens": 274777,
+      "mean_tokens": 13738.9,
+      "median_tokens": 8780.0,
+      "mean_tokens_passed": 11856.8
+    },
+    "all33": {
+      "n": 33,
+      "pass": 32,
+      "pass_lenient": 32,
+      "pass_at_1": 0.9697,
+      "pass_pct": 97.0,
+      "cap_hits": 0,
+      "empty_answers": 0,
+      "total_tokens": 540468,
+      "mean_tokens": 16377.8,
+      "median_tokens": 16077,
+      "mean_tokens_passed": 16304.6
+    },
+    "lcb20": {
+      "n": 20,
+      "pass": 20,
+      "pass_lenient": 20,
+      "pass_at_1": 1.0,
+      "pass_pct": 100.0,
+      "cap_hits": 0,
+      "empty_answers": 0,
+      "total_tokens": 265225,
+      "mean_tokens": 13261.2,
+      "median_tokens": 4703.5,
+      "mean_tokens_passed": 13261.2
+    },
+    "r13": {
+      "n": 13,
+      "pass": 12,
+      "pass_lenient": 12,
+      "pass_at_1": 0.9231,
+      "pass_pct": 92.3,
+      "cap_hits": 0,
+      "empty_answers": 0,
+      "total_tokens": 318538,
+      "mean_tokens": 24502.9,
+      "median_tokens": 20754,
+      "mean_tokens_passed": 24984.8
+    },
+    "smoke4": {
+      "n": 4,
+      "pass": 4,
+      "pass_lenient": 4,
+      "pass_at_1": 1.0,
+      "pass_pct": 100.0,
+      "cap_hits": 0,
+      "empty_answers": 0,
+      "total_tokens": 95067,
+      "mean_tokens": 23766.8,
+      "median_tokens": 23740.5,
+      "mean_tokens_passed": 23766.8
+    }
+  },
+  "failed_items": [
+    {
+      "question_id": "abc392_f",
+      "platform": "atcoder",
+      "difficulty": "hard",
+      "cap_hit": false,
+      "completion_tokens": 1327,
+      "regrade_reason": "exc:IndexError:list assignment index out of range"
+    },
+    {
+      "question_id": "arc192_d",
+      "platform": "atcoder",
+      "difficulty": "hard",
+      "cap_hit": false,
+      "completion_tokens": 6348,
+      "regrade_reason": "wrong_answer"
+    },
+    {
+      "question_id": "arc190_a",
+      "platform": "atcoder",
+      "difficulty": "hard",
+      "cap_hit": true,
+      "completion_tokens": 65536,
+      "regrade_reason": "no_code"
+    },
+    {
+      "question_id": "abc392_g",
+      "platform": "atcoder",
+      "difficulty": "hard",
+      "cap_hit": false,
+      "completion_tokens": 18720,
+      "regrade_reason": "tle>10.0s"
+    }
+  ]
+}

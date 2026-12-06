@@ -1,0 +1,65 @@
+{
+  "checkpoint": "v3-untied-t2-dpo-final",
+  "format": "sushi-dsv41-loop-v1",
+  "license": "MIT",
+  "recommended_inference": {
+    "depth": 2,
+    "cd_omega": 0.0,
+    "cd_ref": "prev",
+    "reasoning_effort": "high (75)",
+    "runtime_pairing": "christopherowen/spark-ds41f PR #1357 (candidate-78) or beamivalice/sushi (--loop)"
+  },
+  "golden_val48_mlx": {
+    "nll_stock_t1": 0.311941,
+    "nll_untied_sft32_t2": 0.304307,
+    "nll_untied_dpo14_t2": 0.304421,
+    "loop_gain_t2_sft32": 0.002558,
+    "loop_gain_t2_dpo14": 0.002044,
+    "state_gain_t2_sft32": 0.00108,
+    "state_gain_t2_dpo14": 0.000748,
+    "loop_gain_multiplier_vs_step300": "6.54x (SFT) / 5.23x (DPO)"
+  },
+  "benchmarks": {
+    "agentic19_native_dsml": {
+      "final_pass": "18/19 (94.74%)",
+      "public_pass": "19/19 (100.0%)",
+      "stock_t1_final_pass": "16/19 (84.21%)",
+      "median_tokens": 6998,
+      "stock_t1_median_tokens": 10208,
+      "median_token_delta_pct": -31.4,
+      "mean_tokens": 8281.0,
+      "stock_t1_mean_tokens": 11083.0,
+      "mean_token_delta_pct": -25.3
+    },
+    "dsh_hermes_16_multiturn": {
+      "pass": "16/16 (100.0%)",
+      "mean_tokens": 1353.8,
+      "stock_t1_mean_tokens": 1983.6,
+      "mean_token_delta_pct": -31.8,
+      "mean_turns": 6.12,
+      "stock_t1_mean_turns": 6.94
+    },
+    "grounded_faith_64": {
+      "direct_pass": "59/64 (92.19%) [GF-40: 38/40, Hard-24: 21/24]",
+      "stock_t1_direct_pass": "58/64 (90.62%) [GF-40: 37/40, Hard-24: 21/24]",
+      "think_pass": "62/64 (96.88%) [GF-40: 39/40, Hard-24: 23/24]",
+      "hard24_think_mean_tokens": 292.0,
+      "stock_t1_hard24_think_mean_tokens": 413.9,
+      "hard24_think_token_delta_pct": -29.5
+    },
+    "lcb53_64k_constructive_regrade": {
+      "overall_pass": "47/53 (88.68%)",
+      "strict_stdout_pass": "45/53 (84.91%)",
+      "stock_t1_pass": "42/53 (79.25%)",
+      "leetcode_pass": "14/14 (100.0%)",
+      "medium_pass": "8/8 (100.0%)",
+      "r13_pass": "13/13 (100.0%)",
+      "all33_pass": "32/33 (96.97%)",
+      "lcb20_pass": "19/20 (95.0%)",
+      "smoke4_pass": "4/4 (100.0%)",
+      "cap_hits": 2,
+      "stock_t1_cap_hits": 8,
+      "mean_tokens_passed": 15657.1
+    }
+  }
+}

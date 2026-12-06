@@ -1,0 +1,20 @@
+{
+  "arm": "v3untied_final_d2_w000",
+  "benchmark": "agentic19_native_dsml",
+  "model": "deepseek-v4.1-flash",
+  "effort": 75,
+  "n": 19,
+  "pass": 18,
+  "pass_at_1": 0.9474,
+  "pass_pct": 94.7,
+  "public_pass": 19,
+  "finished_cleanly": 15,
+  "mean_turns": 8.63,
+  "total_tool_calls": 198,
+  "total_tool_errors": 2,
+  "tool_call_validity_rate": 0.99,
+  "calls_per_turn": 1.21,
+  "total_tokens": 157339,
+  "mean_tokens": 8281.0,
+  "median_tokens": 6998
+}

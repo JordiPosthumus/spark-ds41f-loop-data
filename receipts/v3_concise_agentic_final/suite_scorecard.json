@@ -1,0 +1,49 @@
+{
+  "checkpoint": "v3-concise-agentic-final",
+  "format": "sushi-dsv41-loop-v1",
+  "license": "MIT",
+  "recommended_inference": {
+    "depth": 2,
+    "cd_omega": 0.0,
+    "cd_ref": "prev",
+    "reasoning_effort": "high (75)",
+    "runtime_pairing": "christopherowen/spark-ds41f PR #1357 (candidate-78) or beamivalice/sushi (--loop)"
+  },
+  "benchmarks": {
+    "lcb53_64k_constructive_regrade": {
+      "overall_pass": "49/53 (92.45%)",
+      "strict_stdout_pass": "48/53 (90.57%)",
+      "stock_t1_pass": "42/53 (79.25%)",
+      "leetcode_pass": "14/14 (100.0%)",
+      "medium_pass": "8/8 (100.0%)",
+      "lcb20_pass": "20/20 (100.0%)",
+      "all33_pass": "32/33 (96.97%)",
+      "hard20_disjoint_pass": "17/20 (85.0%)",
+      "cap_hits": 1,
+      "median_tokens": 12556,
+      "stock_t1_median_tokens": 16413,
+      "median_token_delta_pct": -23.5,
+      "mean_tokens": 15382.0,
+      "stock_t1_mean_tokens": 18121.0,
+      "mean_token_delta_pct": -15.1
+    },
+    "dsh_hermes_16_multiturn": {
+      "pass": "16/16 (100.0%)",
+      "mean_tokens": 1216.9,
+      "stock_t1_mean_tokens": 1983.6,
+      "mean_token_delta_pct": -38.7
+    },
+    "grounded_faith_64": {
+      "direct_pass": "58/64 (90.62%)",
+      "think_pass": "63/64 (98.44%) [GF-40: 40/40, Hard-24: 23/24]",
+      "hard24_think_mean_tokens": 286.5,
+      "hard24_think_token_delta_pct": -30.8
+    },
+    "agentic19_native_dsml": {
+      "final_pass": "15/19 (78.95%)",
+      "public_pass": "17/19 (89.47%)",
+      "median_tokens": 7078,
+      "median_token_delta_pct": -30.7
+    }
+  }
+}

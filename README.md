@@ -1,6 +1,19 @@
 # `spark-ds41f-loop-data`
 
 License-clean (**MIT / Apache-2.0 / CC-BY-4.0**), objectively verified, decontaminated on-policy
+
+## Latest December 6 Receipts (`v3-untied-t2-dpo-final` & `v3-concise-agentic-final`)
+
+Published MIT checkpoints on [`JordiHugging/spark-ds41f-loop-adapter`](https://huggingface.co/JordiHugging/spark-ds41f-loop-adapter) (paired with [`christopherowen/spark-ds41f` PR #1357](https://github.com/christopherowen/spark-ds41f/pull/1357) on `candidate-78`, or `beamivalice/sushi` `--loop`; external receipts report `Pass@1` accuracy, M3 Ultra `Golden-Val48` NLL, and reasoning/output token-length deltas only):
+
+![Capability, Conciseness & Untied T=2 Loop Gain](./docs/06_untied_t2_final_scorecard.png)
+
+- **[`receipts/v3_untied_t2_dpo_final/`](./receipts/v3_untied_t2_dpo_final/)** — `Agentic19 = 18/19 (94.7%)` final / `19/19 (100%)` public (`-31.4%` med tok, `-25.3%` mean tok), `DSH+Hermes = 16/16 (100%, -31.8% tok)`, `GroundedFaith-64 = 59/64 Direct / 62/64 Think (-29.5% Hard-24 tok)`, `lcb53 = 47/53 (88.7%, LeetCode 14/14, Medium 8/8, r13 13/13, all33 32/33)`, M3 Ultra `Golden-Val48` `T=2` NLL `0.30442` (`5.23x` DPO / `6.54x` SFT `loop_gain_T2` vs `step-000300`).
+- **[`receipts/v3_concise_agentic_final/`](./receipts/v3_concise_agentic_final/)** — `lcb53 = 49/53 (92.5%)` constructive / `48/53 (90.6%)` strict (`-23.5%` med tok, `lcb20 = 20/20`), `GroundedFaith-64 Think = 63/64 (98.4%, -30.8% Hard-24 tok)`, `DSH+Hermes = 16/16 (100%, -38.7% tok)`.
+- **Full training pipeline & `v4` builders:** [`JordiPosthumus/dsv41-loop-train`](https://github.com/JordiPosthumus/dsv41-loop-train).
+
+---
+
 training data and reproduction scripts for **5-target fused-friendly recurrent-depth loop adapters**
 on [`christopherowen/spark-ds41f`](https://github.com/christopherowen/spark-ds41f)
 (`DeepSeek-V4.1-Flash-1017`).
