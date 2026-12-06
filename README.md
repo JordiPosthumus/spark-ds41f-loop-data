@@ -14,6 +14,8 @@ on [`christopherowen/spark-ds41f`](https://github.com/christopherowen/spark-ds41
 > Hard coding evaluation uses held-out, 13-gram-decontaminated **LiveCodeBench v6** (`livecodebench/code_generation_lite`, MIT).
 > See [`NOTICE.md`](NOTICE.md) for complete attribution and upstream dataset licenses.
 
+![LiveCodeBench v6 Stock vs 126 MB Recurrent Loop Sidecar](docs/figures/00_chris_social_post_hero.png)
+
 ## Why This Recipe Exists
 
 1. **100% License-Clean Provenance:** Every upstream prompt source and generated trace is strictly
@@ -94,13 +96,23 @@ on [`christopherowen/spark-ds41f`](https://github.com/christopherowen/spark-ds41
 
 ### 4. `v3_platinum_v41_b@350` Verified Benchmarks & Phase 2 Efficient Agenticism Factory (2026-12-05)
 - **Standing Rules:** [`STANDING_RULES.md`](STANDING_RULES.md) (100% native `effort=75` High for all thinking traces, `api_msgs == saved_msgs` raw un-stripped `reasoning_content` for multi-turn tools, 0 private data, zero-fork `spark-ds41f` PR #1357 compatibility).
-- **Tamper-Evident Regraded Receipts (`receipts/v3_platinum_v41_b/`):**
-  - **`lcb53 @ 64k` (`T=3, ω=0.30`):** **`48 / 53 (90.6%)`**, **`hard45 = 40 / 45 (88.9%)`**, `all33 = 31 / 33 (93.9%)`, `r13 = 12 / 13 (92.3%)`, `smoke4 = 4 / 4 (100.0%)`, `1` cap hit, `0` empty answers, `0` algorithmic TLEs (`raw_results_sha256: bbe347d5...`).
-  - **`Agentic19`:** `T=3, ω=0.30` = `5 / 19 (26.3%)` (ties `v4.1 T=3`, beats Stock `3/19`), `T=2, ω=0.0` = `3 / 19 (15.8%)` (motivating our Phase 2 multi-turn agentic upgrade & loop mechanism audit!).
+- **Tamper-Evident Regraded Receipts (`receipts/v3_platinum_v41_b_350/` & `receipts/agentic19_native/`):**
+  - **`lcb53 @ 64k` (`T=3, ω=0.30` vs Stock `T=1`, `temp=0.6`, `effort=high`):** **`49 / 53 (92.5%)`** vs Stock **`42 / 53 (79.2%, +13.2 pp)`**; **`hard45 = 41 / 45 (91.1%)`** vs Stock **`34 / 45 (75.6%, +15.5 pp)`**; `all33 = 32 / 33 (97.0%)`, `lcb20 = 19 / 20 (95.0%)`, `r13 = 12 / 13 (92.3%)`, `smoke4 = 4 / 4 (100.0%)`, 64k cap-outs cut **`8 → 1`**, `0` empty answers, `0` algorithmic TLEs (`raw_results_sha256: bbe347d5...`, verified with exact AtCoder special judges merged in [`jasontitus/dsv41-loop-eval#5`](https://github.com/jasontitus/dsv41-loop-eval/pull/5)).
+  - **Multi-Turn Native `<|DSML|>` Breakthrough (`Agentic19` & Held-Out `DSH + Hermes`):** Auditing `Agentic19` uncovered an off-template Qwen-style tool-kwarg mismatch + dropped thinking history (`jasontitus/dsv41-loop-eval#6`): switching to native DS-V4.1 OpenAI/`<|DSML|>` tool rendering, `effort=high`, and `drop_thinking=False` lifted **Stock `T=1` itself from `3 / 19 (15.8%) → 16 / 19 (84.2%)`**, alongside **`16 / 16 (100.0%, 0 tool errors)`** on our 16-task held-out `DSH + Hermes` repository suite (`receipts/dsh_hermes_bench/stock_t1_16task_summary.json`).
 - **68-Task Clean-Room MIT DeepSeek Harness (`dsh`) + Nous Hermes Agent Factory (`v3_generators/`):**
   - `dsh_hermes_harnesses.py` — Bit-exact wire renderers for both `dsh` (`read` XML + 50 KB / 2000-char caps, `edit` CRLF + `FS_AMBIGUOUS_EDIT`, `write`, `glob`, `grep` 250-cap, `bash`, `todo_write`) and Nous Hermes (`read_file`, `write_file` fail-closed JSON lint, `patch`, `search_files` dense grouping, `terminal`, `todo_list` `merge=true`), plus an isolated external mock `himalaya` CLI (`--help`/`--version`, multi-ID read, case-insensitive flags) and immutable test-file guards.
   - `gen_dsh_hermes_agents.py` — Branch-and-Bound Agentic Wilks (`m=12`, waves of 4, `1.65×` wave-1 median pruning, prefix-cached decode-dominant cost `ct + 0.05 * pt`, causal-batch hazard detector, strict `0`-error clean SFT vs Same-Outcome Different-Process DPO sidecar, `TurnEncoder` bit-exact pre-gate).
   - **68 tasks (`52 train + 16 strictly disjoint held-out eval`, 50/50 DSH/Hermes, ALL `effort=75`, `0` 13-gram hits):** `dsh_hermes_tasks_finance_legal.py`, `dsh_hermes_tasks_gamedev_swe.py`, `dsh_hermes_tasks_batch2_train.py`, `dsh_hermes_tasks_batch2_eval.py` covering Quant/IBKR/Kraken, Tax-Lot/SQLite/Idempotent Migrations, Multi-Doc Legal/Charter Waterfall, Mock `himalaya` CLI Ops, Three.js/Node 22 TS, C11 ASan/UBSan, Rust zero-`unsafe`, 50 KB read & >250 grep info-cap cliffs, 3-test failing-test triage, scope discipline under decoy pressure, and zero-tool restraint.
+
+### 5. Phase 2 Clean-Room `v3_agentic_clean_v1` Learnings & Runtime Hardening (2026-12-05)
+- **Why Recurrent Depth Compresses Tokens (Bimodal Strategy Branching):** Across `N = 516` certified `effort=high (75)` tasks (`-34.3%` fleet median token cut, `-45.1%` P75 cut), per-problem rollout histograms reveal **sharp bimodal canyons** rather than smooth Gaussian wordiness — e.g., on LeetCode Hard `falling-squares` (`21` valid passes on the identical prompt), rollouts split cleanly into `[372..732t]` (checks $N \le 1000$ first $\to$ clean $O(N^2)$ scan) vs `[2,687..5,700t]` (derives a lazy Segment Tree), with **zero rollouts in `[733t, 2,686t]`** (`docs/figures/02_wilks_order_statistics_and_bimodal.png`). Extra recurrent passes (`L24–35`) plus prompt-matched Stage 2 DPO target those high-surprisal early branching tokens.
+- **Controlled Recurrent State-Carry Proof (`b_init_scale=0.0` + Untied Gates + Surprisal CE `α=0.75`):** Training `v3_agentic_clean_v1` (`861` cached rows: `633` verified SFT + `180` 50/50 Direct/High retention + `48` locked Golden Val, `0` `e=50` rows, `0` 13-gram overlap across `1,701` benchmark items) verified positive loop & state carry across every gate (`docs/figures/03_controlled_loop_mechanism_v3_live.png`):
+  - **Step 100 Full 48-Row Golden Val:** Stock `T=1` `0.31194` $\to$ `Gates=0` `0.30770` $\to$ `Anchor-Only` `0.30796` (wiping Pass-1 memory hurts by `+2.57e-4`) $\to$ **`T=2` Loop `0.30731` (`+3.94e-4` loop gain, `+6.51e-4` pure state carry)** and **`T=3` Loop `0.30756` (`+1.38e-4` loop gain)**.
+  - **Step 150 12-Row Probe Trend:** `T=2` dropped `0.29609 → 0.29489` (`-6.85e-3` vs Stock `0.30174`) while **`T=3` doubled its loop gain (`+1.91e-4 → +3.83e-4`)**, pulling virtually even with `T=2` (`0.29493`) as Pass-3 gate `p2` opened cleanly.
+- **`spark-ds41f` PR #1357 Runtime Hardening (`candidate-78` `r25`):**
+  - Out-of-the-box **`PP=2` (`[0, 20) + [20, 40)`) stage-boundary support** (`classify_pp_stage`), keeping encoder-only Stage 0 on the stock path.
+  - **1-time startup TP config & weight-digest check** (`validate_tp_signatures` over `get_tp_group().cpu_group`), preventing silent multi-node Ray/worker env drift on `VLLM_DS41_LOOP_CD_OMEGA` or `VLLM_DS41_LOOP_DEPTH`.
+  - **Optional zero-KL DSpark `mtp.0.main_proj` low-rank sidecar delta** (`VLLM_DS41_LOOP_MTP_DELTA` / auto-discovered `mtp_main_proj_delta_t{depth}[_cd].safetensors`, fitted via `scripts/refit_mtp_main_proj.py`), captured inside `DSparkContextCudaGraphs` with zero base-weight surgery.
 
 ## Zero-Dependency Web UIs Included (`scripts/`)
 

@@ -95,13 +95,28 @@ Watching the live per-question histograms, scatter plots, and error rates on our
 
 ---
 
-## 5. Relationship to Prior Work
+## 5. Phase 2 Empirical Discoveries (2026-12-05): Bimodal Strategy Canyons, Native `<|DSML|>` Multi-Turn Parity, & Controlled State-Carry Gates
+
+![On-Policy Wilks Compression & Falling-Squares Bimodal Canyon](figures/02_wilks_order_statistics_and_bimodal.png)
+
+1. **Token Bloat Is Bimodal Strategy Selection, Not Wordiness:**
+   - Across `N = 516` certified `effort=75` problems (`-34.3%` median cut, `-45.1%` P75 cut), inspecting full `m = 20` rollout histograms revealed **empty multi-thousand-token canyons** within individual prompts.
+   - Example (`v3_lc_hard_falling-squares`, `21` valid passes at `effort=75`): `[372, 556, 557, 652, 732]` vs `[2687, 2778, 2967, ..., 5700]` (**`-88.1%` cut vs `3,134t` median**, `0` rollouts in `[733t, 2,686t]`). Mode A checks $N \le 1000$ in the first ~50 tokens and writes a 12-line $O(N^2)$ interval scan; Mode B knee-jerks into deriving a coordinate-compressed lazy Segment Tree.
+   - **Implication for Looped SFT + Stage 2 DPO:** Extra recurrent depth (`T=2/3` over `L24–35`) paired with surprisal-weighted CE (`--surprisal-alpha 0.75 --surprisal-cap 2.5`) and prompt-matched DPO (`Mode A` chosen vs `Mode B` rejected) concentrates capacity directly on those high-surprisal early decision forks without encouraging shortcut verification.
+2. **Native `<|DSML|>` Multi-Turn Fidelity (`drop_thinking = False`):**
+   - Auditing `Agentic19` (`jasontitus/dsv41-loop-eval#6`) showed why Stock `T=1` previously scored `3/19 (15.8%)`: legacy Qwen-style tool kwargs (`old_text`/`command`) collided with DS-V4.1's native schema (`old_string`/`cmd`) and dropped prior-turn `reasoning_content`. Restoring native OpenAI/`<|DSML|>` tool rendering + `effort=high` + `drop_thinking=False` lifted **Stock `T=1` to `16/19 (84.2%)`** (`98.6%` tool validity across `211` calls) and **`16/16 (100.0%)`** on our 16-repo held-out `DSH + Hermes` suite.
+3. **4-Way Controlled State-Carry Gate (`b_init_scale=0.0` + Untied Per-Pass `gs, gm`):**
+   - Replacing `--sushi-compat` (`b_init_scale=8.0`, tied stream gates) with `b_init_scale=0.0` and untied per-channel `(gs, gm)` restored strong genuine Pass-1 $\to$ Pass-2 recurrent state carry (`+6.51e-4` on the locked 48-row Golden Set at Step 100; wiping Pass-1 memory in `Anchor-Only` degrades NLL by `+2.57e-4` relative to `Gates=0`, while `T=3` loop gain doubled from Step 50 $\to$ Step 150; see `figures/03_controlled_loop_mechanism_v3_live.png`).
+
+---
+
+## 6. Relationship to Prior Work
 - **Related methods:** Shortest-of-N Rejection Sampling Fine-Tuning (RFT), Kimi k1.5 *Long2Short*, O1-Pruner, Length-Conditioned RLVR (L1 / GRPO length rewards), and Iterative Reasoning Preference Optimization (Pang et al., 2024).
 - **Distinctive contributions here:** (1) replacing fixed-`k` sampling with an **adaptive, distribution-free order-statistics stopping rule (`m` valid passes)** plus **conservative right-tail censoring** that certifies an empirical bottom-5% length quantile per problem regardless of pass rate; (2) pairing 100% authentic `Effort: 75` bottom-5% SFT with **zero-cost prompt-matched on-policy DPO triplets** (`L_(1)` vs `L_(m)` / longest fail) and **verbatim-quote-verified public-domain literature retention** specifically for recurrent-depth looped transformers (`mlx-stq-trainer`).
 
 ---
 
-## 6. Attribution
+## 7. Attribution
 - **Jason Titus (`@jasontitus`):** Recurrent-depth DeepSeek-V4.1 loop architecture, `mlx-stq-trainer` (`v4` Open-Channel `--sushi-compat`, `--freeze-lora-steps`, `--anchor-dropout`, `--coda-lora-layers 2`), `LoopCD-Hidden`, and `dsv41-loop-eval`.
 - **Christopher Owen (`@christopherowen`):** `spark-ds41f` fused CUDA/TileLang runtime for DGX Spark TP3.
 - **Jordi Posthumus (`@JordiPosthumus`):** Distribution-free bottom-5th-percentile order-statistics strategy, conservative right-tail censoring, public-domain classic literature concise-prose retention, zero-cost on-policy DPO triplet harvesting, dual-ring StarGate orchestration, and clean-room MIT dataset suite.
