@@ -1,22 +1,19 @@
 # `spark-ds41f-loop-data`
 
-License-clean (**MIT / Apache-2.0 / CC-BY-4.0**), objectively verified, decontaminated on-policy
+License-clean (**MIT / Apache-2.0 / CC-BY-4.0**), objectively verified, decontaminated on-policy training data and reproduction receipts for **5-target fused-friendly recurrent-depth loop adapters** on [`christopherowen/spark-ds41f`](https://github.com/christopherowen/spark-ds41f) (`DeepSeek-V4.1-Flash-1017`).
 
-## Latest December 6 Receipts (`v3-untied-t2-dpo-final` & `v3-concise-agentic-final`)
+## Latest December 7 Receipts (`adapter-candidate-6`, `v3-untied-t2-dpo-final` & `v3-concise-agentic-final`)
 
-Published MIT checkpoints on [`JordiHugging/spark-ds41f-loop-adapter`](https://huggingface.co/JordiHugging/spark-ds41f-loop-adapter) (paired with [`christopherowen/spark-ds41f` PR #1357](https://github.com/christopherowen/spark-ds41f/pull/1357) on `candidate-78`, or `beamivalice/sushi` `--loop`; external receipts report `Pass@1` accuracy, M3 Ultra `Golden-Val48` NLL, and reasoning/output token-length deltas only):
+Published MIT checkpoints & drop-in `candidate-78` fast overlay on [`JordiHugging/spark-ds41f-loop-adapter`](https://huggingface.co/JordiHugging/spark-ds41f-loop-adapter) (paired with [`christopherowen/spark-ds41f` PR #1357](https://github.com/christopherowen/spark-ds41f/pull/1357) on `candidate-78`, or `beamivalice/sushi` `--loop`; external receipts report model-level `Pass@1` accuracy, M3 Ultra `Golden-Val48` NLL, and `reasoning + content` token-length deltas only — no Spark wall-clock or throughput benchmarks):
 
 ![Capability, Conciseness & Untied T=2 Loop Gain](./docs/06_untied_t2_final_scorecard.png)
 
-- **[`receipts/v3_untied_t2_dpo_final/`](./receipts/v3_untied_t2_dpo_final/)** — `Agentic19 = 18/19 (94.7%)` final / `19/19 (100%)` public (`-31.4%` med tok, `-25.3%` mean tok), `DSH+Hermes = 16/16 (100%, -31.8% tok)`, `GroundedFaith-64 = 59/64 Direct / 62/64 Think (-29.5% Hard-24 tok)`, `lcb53 = 47/53 (88.7%, LeetCode 14/14, Medium 8/8, r13 13/13, all33 32/33)`, M3 Ultra `Golden-Val48` `T=2` NLL `0.30442` (`5.23x` DPO / `6.54x` SFT `loop_gain_T2` vs `step-000300`).
-- **[`receipts/v3_concise_agentic_final/`](./receipts/v3_concise_agentic_final/)** — `lcb53 = 49/53 (92.5%)` constructive / `48/53 (90.6%)` strict (`-23.5%` med tok, `lcb20 = 20/20`), `GroundedFaith-64 Think = 63/64 (98.4%, -30.8% Hard-24 tok)`, `DSH+Hermes = 16/16 (100%, -38.7% tok)`.
-- **Full training pipeline & `v4` builders:** [`JordiPosthumus/dsv41-loop-train`](https://github.com/JordiPosthumus/dsv41-loop-train).
+- **[`receipts/adapter_candidate_6/`](./receipts/adapter_candidate_6/)** *(Full-Epoch Untied `T=2, ω=0.0` + Calibrated `<think>`-Masked DPO + Folded Block-32 FP8 `DSpark` `mtp.0.main_proj`)* — **`GPQA Diamond` (`198×4=792`, `temp=1.0, top_p=1.0, max_tokens=65536, effort=75`) = `91.79% ± 1.74%`** (`174/198` `4/4` unanimous, `180/198 = 90.91%` `≥3/4`, `5,768.6` mean / `2,012.5` median tok, `-18.1%` vs Stock `high`), **`DSH+Hermes-16` (`temp=0, effort=75`) = `16/16 (100%, 1,319.9t mean, -33.5% tok)`**, **`GroundedFaith-64` (`temp=0`) = `59/64 Direct / 62/64 Think`**, **`lcb53 @ 64k` (`temp=0, max_tokens=65536, effort=75`) = `47/53 (88.7%)` constructive / `45/53 (84.9%)` strict**, `Agentic19` (`temp=0, effort=75`) = `15/19` final / `17/19` public (`98.99%` tool validity), M3 Ultra **`Golden-Val48` `T=2` NLL = `0.303561`** (`v5-sft156 = 0.303485`, `-0.00838` vs Stock `T=1`), and post-`main_norm` chordal `mtp.0.main_proj` cosine `0.9861 → 0.9901`. Also includes [`data/v4_ac6_wave2b_ood/`](./data/v4_ac6_wave2b_ood/).
+- **[`receipts/v3_untied_t2_dpo_final/`](./receipts/v3_untied_t2_dpo_final/)** *(32-Step Untied `T=2` + `<think>`-Masked Agentic DPO)* — `Agentic19 = 18/19 (94.7%)` final / `19/19 (100%)` public (`-31.4%` med tok, `-25.3%` mean tok), `DSH+Hermes = 16/16 (100%, -31.8% tok)`, `GroundedFaith-64 = 59/64 Direct / 62/64 Think (-29.5% Hard-24 tok)`, `lcb53 @ 64k = 47/53 (88.7%, LeetCode 14/14, Medium 8/8, r13 13/13, all33 32/33)`, M3 Ultra `Golden-Val48` `T=2` NLL `0.30442` (`5.23x` DPO / `6.54x` SFT `loop_gain_T2` vs `step-000300`).
+- **[`receipts/v3_concise_agentic_final/`](./receipts/v3_concise_agentic_final/)** *(Competitive-Coding Specialist)* — `lcb53 @ 64k = 49/53 (92.5%)` constructive / `48/53 (90.6%)` strict (`-23.5%` med tok, `lcb20 = 20/20`), `GroundedFaith-64 Think = 63/64 (98.4%, -30.8% Hard-24 tok)`, `DSH+Hermes = 16/16 (100%, -38.7% tok)`.
+- **Full training pipeline, `v4`/`v5` builders & `overlays/candidate-78-fast/`:** [`JordiPosthumus/dsv41-loop-train`](https://github.com/JordiPosthumus/dsv41-loop-train).
 
 ---
-
-training data and reproduction scripts for **5-target fused-friendly recurrent-depth loop adapters**
-on [`christopherowen/spark-ds41f`](https://github.com/christopherowen/spark-ds41f)
-(`DeepSeek-V4.1-Flash-1017`).
 
 > **Credits:** Built directly on **Jason Titus (`@jasontitus`)**'s DeepSeek-V4.1 recurrent-depth
 > loop architecture, `LoopCD-Hidden` (`ω`), readout-layer protection (`L38–39` frozen), and MIT-licensed
@@ -47,7 +44,7 @@ on [`christopherowen/spark-ds41f`](https://github.com/christopherowen/spark-ds41
    - **Best-of-3 programmatic state-tracking / code-execution puzzles** (0% contamination possible)
    - **Verified multi-turn `run_python` DSML tool-use trajectories**
    - **OpenCASCADE-verified parametric 3D CAD (`build123d`)** (valid single solid + exact bbox + closed-form volume gate)
-   - **Explicit multi-effort calibration** (`Direct`, `effort=low (50)`, `effort=high (75)`)
+   - **Strict mode & effort fidelity** (`v3+` enforces native `effort=high (75)` on all thinking rows and `enable_thinking=False` on Direct rows; legacy `v1/v2` calibrated across `Direct`, `50`, and `75`)
    - **Best-of-4 anti-slop direct-craft prose** (~3–4%, cliché-rejected, burstiness-scored)
    - **On-policy retention anchors** (`luvette` CC-BY-4.0 + stock `UltraChat` MIT Direct)
    - **Full 13-gram decontamination** against LiveCodeBench v1–v6, HumanEval+, and MBPP+ (`receipts/`).

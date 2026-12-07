@@ -31,13 +31,41 @@
   "benchmarks": {
     "anthropic_messages_antirep_6case": "6/6",
     "agentic19_native_dsml": {
-      "final_pass": "?/19",
+      "final_pass": "15/19 (78.95%)",
+      "public_pass": "17/19 (89.47%)",
+      "tool_call_validity_rate": 0.9899,
+      "temperature": 0.0,
+      "effort": 75,
+      "token_accounting": "reasoning_plus_content_across_turns",
       "median_tokens": 10179,
       "mean_tokens": 10742.1
     },
+    "dsh_hermes_16task": {
+      "pass": "16/16 (100.0%)",
+      "temperature": 0.0,
+      "effort": 75,
+      "token_accounting": "reasoning_plus_content_across_turns",
+      "mean_tokens": 1319.9,
+      "delta_mean_tokens_vs_stock_t1_pct": -33.5,
+      "mean_turns": 6.19,
+      "causal_batch_violations": 0
+    },
+    "grounded_faith_64": {
+      "direct_pass": "59/64 (92.19%)",
+      "think_pass": "62/64 (96.88%)",
+      "temperature": 0.0,
+      "think_effort": 75,
+      "direct_enable_thinking": false,
+      "hard24_think_mean_tokens": 361.7,
+      "delta_hard24_think_tokens_vs_stock_t1_pct": -12.6
+    },
     "lcb53_64k_constructive_regrade": {
-      "regraded_pass": "45/53 (84.91%)",
-      "raw_pass": "45/53",
+      "regraded_pass": "47/53 (88.68%)",
+      "raw_pass": "45/53 (84.91%)",
+      "temperature": 0.0,
+      "max_tokens": 65536,
+      "effort": 75,
+      "token_accounting": "reasoning_plus_content",
       "hard20_disjoint": {
         "n": 20,
         "raw_pass": 17,
@@ -53,6 +81,11 @@
       "total_samples": 792,
       "questions": 198,
       "epochs": 4,
+      "temperature": 1.0,
+      "top_p": 1.0,
+      "max_tokens": 65536,
+      "effort": 75,
+      "token_accounting": "reasoning_plus_content",
       "mean_accuracy_pct": 91.79,
       "cluster_stderr_pct": 1.74,
       "epoch_accuracies_pct": {
@@ -69,8 +102,10 @@
         "4": 174
       },
       "pass_ge3_of_4_pct": 90.91,
+      "unanimous_4_of_4_pct": 87.88,
       "cap_hits": 3,
       "mean_tokens": 5768.6,
+      "delta_mean_tokens_vs_stock_high_pct": -18.1,
       "median_tokens": 2012.5,
       "p90_tokens": 17777
     }
