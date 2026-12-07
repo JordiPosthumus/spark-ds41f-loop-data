@@ -1,0 +1,27 @@
+{
+  "arm": "ac6_d2_w000",
+  "total_samples": 792,
+  "questions": 198,
+  "epochs": 4,
+  "mean_accuracy": 0.917929,
+  "mean_accuracy_pct": 91.79,
+  "cluster_stderr_pct": 1.74,
+  "majority_vote_accuracy_pct": 65.15,
+  "epoch_accuracies_pct": {
+    "0": 92.42,
+    "1": 91.92,
+    "2": 92.42,
+    "3": 90.4
+  },
+  "chris_pass_count_histogram_0_to_4": {
+    "0": 9,
+    "1": 5,
+    "2": 4,
+    "3": 6,
+    "4": 174
+  },
+  "cap_hits": 3,
+  "mean_tokens": 5768.6,
+  "median_tokens": 2012.5,
+  "p90_tokens": 17777
+}

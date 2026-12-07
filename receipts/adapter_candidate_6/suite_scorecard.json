@@ -1,0 +1,118 @@
+{
+  "checkpoint": "adapter-candidate-6",
+  "origin": "v3_untied_t2_sft_v5_fullepoch/step-000156 -> v3_untied_t2_dpo_v5_calibrated/step-000018",
+  "format": "sushi-dsv41-loop-v1",
+  "license": "MIT",
+  "recommended_inference": {
+    "depth": 2,
+    "cd_omega": 0.0,
+    "cd_ref": "prev",
+    "reasoning_effort": "high (75)",
+    "runtime_pairing": "christopherowen/spark-ds41f PR #1357 or beamivalice/sushi (--loop)",
+    "optional_dspark_mtp_sidecar": "mtp_main_proj_folded_fp8_t2.safetensors (load-time Block-32 F8_E4M3 + UE8M0 main_proj alignment)"
+  },
+  "lineage": {
+    "adapter-candidate-1": "Pilot Stage-1 recurrent-depth loop adapter (tied entry gates)",
+    "adapter-candidate-2": "v2 stateful & systems SFT loop adapter (tied entry gates)",
+    "adapter-candidate-3": "v3-concise-agentic-final (tied entry gates, Wilks concise SFT + DPO)",
+    "adapter-candidate-4": "v3-untied-t2-sft32 (4-stream untied mHC entry gates, 32-step Stage-1 SFT, Golden-Val48 NLL 0.304307)",
+    "adapter-candidate-5": "v3-untied-t2-dpo-final (14-step untied T=2 DPO from sft32, Golden-Val48 NLL 0.304421)",
+    "adapter-candidate-6": "Full-epoch 156-step untied T=2 SFT (0.303485) + calibrated <think>-masked DPO step 18 (Golden-Val48 NLL 0.303561)"
+  },
+  "golden_val48_mlx": {
+    "nll_stock_t1": 0.311941,
+    "nll_ac4_sft32_t2": 0.304307,
+    "nll_ac5_dpo14_t2": 0.304421,
+    "nll_v5_sft156_t2": 0.303485,
+    "nll_ac6_dpo18_t2": 0.303561,
+    "gain_vs_stock_t1": 0.00838,
+    "gain_vs_ac5_t2": 0.00086
+  },
+  "benchmarks": {
+    "anthropic_messages_antirep_6case": "6/6",
+    "agentic19_native_dsml": {
+      "final_pass": "?/19",
+      "median_tokens": 10179,
+      "mean_tokens": 10742.1
+    },
+    "lcb53_64k_constructive_regrade": {
+      "regraded_pass": "45/53 (84.91%)",
+      "raw_pass": "45/53",
+      "hard20_disjoint": {
+        "n": 20,
+        "raw_pass": 17,
+        "regraded_pass": 17,
+        "mean_tokens": 16376.8,
+        "median_tokens": 9902.0
+      },
+      "cap_hits": 3,
+      "mean_tokens": 17273.1,
+      "median_tokens": 12442
+    },
+    "gpqa_diamond_4epoch_792": {
+      "total_samples": 792,
+      "questions": 198,
+      "epochs": 4,
+      "mean_accuracy_pct": 91.79,
+      "cluster_stderr_pct": 1.74,
+      "epoch_accuracies_pct": {
+        "0": 92.42,
+        "1": 91.92,
+        "2": 92.42,
+        "3": 90.4
+      },
+      "pass_count_histogram_0_to_4": {
+        "0": 9,
+        "1": 5,
+        "2": 4,
+        "3": 6,
+        "4": 174
+      },
+      "pass_ge3_of_4_pct": 90.91,
+      "cap_hits": 3,
+      "mean_tokens": 5768.6,
+      "median_tokens": 2012.5,
+      "p90_tokens": 17777
+    }
+  },
+  "dspark_mtp_main_proj_chordal_alignment": {
+    "method": "post_main_norm_chordal_mlx_plus_block32_fp8_fold",
+    "depth": 2,
+    "omega": 0.0,
+    "rank": 96,
+    "steps": 750,
+    "cal_rows": 96,
+    "cal_tokens": 210057,
+    "val_rows": 32,
+    "val_tokens": 30278,
+    "target_kl": 0.0,
+    "promoted": true,
+    "fit_info": {
+      "best_step": 750,
+      "best_val_cos": 0.990983,
+      "init_val_cos": 0.986132
+    },
+    "val_metrics_fp32_delta": {
+      "rel_l2_before": 0.553703,
+      "rel_l2_after": 0.549288,
+      "rel_l2_reduction_pct": 0.8,
+      "cos_before": 0.986104,
+      "cos_after": 0.991029,
+      "post_main_norm_rel_l2_before": 0.166583,
+      "post_main_norm_rel_l2_after": 0.134391,
+      "post_main_norm_cos_before": 0.986132,
+      "post_main_norm_cos_after": 0.990983
+    },
+    "val_metrics_folded_block32_fp8": {
+      "rel_l2_before": 0.553703,
+      "rel_l2_after": 0.549906,
+      "rel_l2_reduction_pct": 0.69,
+      "cos_before": 0.986104,
+      "cos_after": 0.990178,
+      "post_main_norm_rel_l2_before": 0.166583,
+      "post_main_norm_rel_l2_after": 0.140656,
+      "post_main_norm_cos_before": 0.986132,
+      "post_main_norm_cos_after": 0.990121
+    }
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "method": "post_main_norm_chordal_mlx_plus_block32_fp8_fold",
+  "depth": 2,
+  "omega": 0.0,
+  "rank": 96,
+  "steps": 750,
+  "cal_rows": 96,
+  "cal_tokens": 210057,
+  "val_rows": 32,
+  "val_tokens": 30278,
+  "target_kl": 0.0,
+  "promoted": true,
+  "fit_info": {
+    "best_step": 750,
+    "best_val_cos": 0.990983,
+    "init_val_cos": 0.986132
+  },
+  "val_metrics_fp32_delta": {
+    "rel_l2_before": 0.553703,
+    "rel_l2_after": 0.549288,
+    "rel_l2_reduction_pct": 0.8,
+    "cos_before": 0.986104,
+    "cos_after": 0.991029,
+    "post_main_norm_rel_l2_before": 0.166583,
+    "post_main_norm_rel_l2_after": 0.134391,
+    "post_main_norm_cos_before": 0.986132,
+    "post_main_norm_cos_after": 0.990983
+  },
+  "val_metrics_folded_block32_fp8": {
+    "rel_l2_before": 0.553703,
+    "rel_l2_after": 0.549906,
+    "rel_l2_reduction_pct": 0.69,
+    "cos_before": 0.986104,
+    "cos_after": 0.990178,
+    "post_main_norm_rel_l2_before": 0.166583,
+    "post_main_norm_rel_l2_after": 0.140656,
+    "post_main_norm_cos_before": 0.986132,
+    "post_main_norm_cos_after": 0.990121
+  }
+}

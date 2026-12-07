@@ -1,0 +1,92 @@
+{
+  "candidate": "adapter-candidate-6",
+  "origin": "dpo_step_18_from_step-000156",
+  "sft_gate": {
+    "selection_metric": "lowest_absolute_T2_NLL_on_Golden_Val48",
+    "reference_baselines": {
+      "stock_t1": 0.311941,
+      "ac4_sft32_t2": 0.304307,
+      "ac5_dpo14_t2": 0.304421
+    },
+    "v5_sft_checkpoints": {
+      "step-000052": {
+        "step": 52,
+        "nll_t1_stock": 0.311941,
+        "nll_t2": 0.303735,
+        "gain_vs_stock_t2": 0.008206,
+        "source": "direct_val_nll_multi"
+      },
+      "step-000104": {
+        "step": 104,
+        "nll_t1_stock": 0.311941,
+        "nll_t2": 0.303686,
+        "gain_vs_stock_t2": 0.008255,
+        "source": "direct_val_nll_multi",
+        "nll_t1_gates0": 0.304172,
+        "nll_t2_gs0_anchor": 0.303196,
+        "loop_gain_t2": 0.000486,
+        "state_gain_t2": -0.00049
+      },
+      "step-000156": {
+        "step": 156,
+        "nll_t1_stock": 0.311941,
+        "nll_t2": 0.303485,
+        "nll_t1_gates0": 0.304606,
+        "nll_t2_gs0_anchor": 0.303632,
+        "loop_gain_t2": 0.001121,
+        "state_gain_t2": 0.000147,
+        "gain_vs_stock_t2": 0.008456,
+        "source": "sft_log_jsonl"
+      }
+    },
+    "selected_sft_winner": "step-000156",
+    "selected_sft_nll_t2": 0.303485
+  },
+  "dpo_filter_stats": {
+    "raw_total": 200,
+    "kept_total": 156,
+    "kept_single_turn_fail": 37,
+    "kept_single_turn_long_pass": 56,
+    "dropped_short_comp_code_long_pass": 44
+  },
+  "dpo_golden_val48": {
+    "18": {
+      "event": "val",
+      "step": 18,
+      "rows": 48,
+      "nll_by_T": {
+        "1": 0.311941,
+        "2": 0.303561
+      },
+      "gain_vs_stock_by_T": {
+        "2": 0.00838
+      }
+    },
+    "36": {
+      "event": "val",
+      "step": 36,
+      "rows": 48,
+      "nll_by_T": {
+        "1": 0.311941,
+        "2": 0.303722
+      },
+      "gain_vs_stock_by_T": {
+        "2": 0.008219
+      },
+      "nll_t1_control": 0.304574,
+      "nll_t2_anchor_only": 0.303336,
+      "loop_gain_by_T": {
+        "2": 0.000852
+      },
+      "state_gain_t2": -0.000386
+    }
+  },
+  "mtp_sidecar": {
+    "promoted": false,
+    "post_main_norm_cos_before": 0.986132,
+    "post_main_norm_cos_after": 0.96133,
+    "post_main_norm_rel_l2_before": 0.166583,
+    "post_main_norm_rel_l2_after": 0.27821
+  },
+  "kv_cache_memory_bytes": "2684354560"
+}
