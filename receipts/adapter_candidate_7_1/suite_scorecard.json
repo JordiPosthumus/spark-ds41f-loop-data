@@ -94,6 +94,45 @@
       "armchair_skip_count": 0,
       "self_contained_math_unnecessary_scrapes": "0/6"
     },
-    "gpqa_diamond_198": "running_solo_1epoch_will_append_upon_completion"
+    "gpqa_diamond_198": {
+      "arm": "ac7_1_d2_w000",
+      "total_samples": 198,
+      "questions": 198,
+      "epochs": 1,
+      "mean_accuracy": 0.919192,
+      "mean_accuracy_pct": 91.92,
+      "cluster_stderr_pct": 1.94,
+      "sampling_conditions": {
+        "temperature": 1.0,
+        "top_p": 1.0,
+        "max_tokens": 65536,
+        "effort": 75,
+        "token_accounting": "reasoning_plus_content"
+      },
+      "by_domain": {
+        "Physics": {
+          "passed": 83,
+          "total": 86,
+          "accuracy_pct": 96.51,
+          "mean_tokens": 1511.2
+        },
+        "Biology": {
+          "passed": 17,
+          "total": 19,
+          "accuracy_pct": 89.47,
+          "mean_tokens": 3977.2
+        },
+        "Chemistry": {
+          "passed": 82,
+          "total": 93,
+          "accuracy_pct": 88.17,
+          "mean_tokens": 10340.7
+        }
+      },
+      "cap_hits": 1,
+      "mean_tokens": 5895.0,
+      "median_tokens": 1753.5,
+      "p90_tokens": 13472
+    }
   }
 }
