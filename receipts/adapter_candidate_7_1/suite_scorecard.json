@@ -1,0 +1,99 @@
+{
+  "checkpoint": "adapter-candidate-7.1",
+  "origin": "v4_ac7_r64_e128_sft/step-000100 -> v4_ac7_1_r64_e128_dpo/step-000036",
+  "format": "sushi-dsv41-loop-v1",
+  "license": "MIT",
+  "trainable_parameters": 61868040,
+  "architecture": {
+    "lora_rank": 64,
+    "entry_rank": 128,
+    "core_layers": "24-35",
+    "coda_lora_layers": 2,
+    "frozen_readout_layers": "38-39",
+    "targets": [
+      "wq_a",
+      "wkv",
+      "wq_b",
+      "wo_b",
+      "w2"
+    ],
+    "scale": 2.0,
+    "warmstart": "0-ULP Net2WiderLoRA from adapter-candidate-6"
+  },
+  "recommended_inference": {
+    "depth": 2,
+    "cd_omega": 0.0,
+    "cd_ref": "prev",
+    "reasoning_effort": "high (75)",
+    "runtime_pairing": "christopherowen/spark-ds41f PR #1357 (overlays/candidate-78-fast/) or beamivalice/sushi (--loop)",
+    "optional_1pass_anchor_only_flags": {
+      "VLLM_DS41_LOOP_ANCHOR_ONLY": "1",
+      "VLLM_DS41_LOOP_ANCHOR_1PASS": "1",
+      "VLLM_DS41_LOOP_CD_OMEGA": "0.0",
+      "parity": "0-ULP bit-exact SHA-256 identical to 2-Pass Anchor-Only (6cd0d1b3e73512b1bafb39f2ce4923cb2b68bc9481cba26ed77eaa8a0ea6abf5)"
+    },
+    "optional_dspark_mtp_sidecar": "mtp_main_proj_folded_fp8_t2.safetensors (post-RMSNorm cosine 0.985417 -> 0.989762, KL = 0.000)"
+  },
+  "golden_val48_mlx": {
+    "nll_stock_t1": 0.311941,
+    "nll_ac6_dpo18_t2": 0.303561,
+    "nll_ac7_sft100_t2": 0.30352,
+    "nll_ac7_sft100_anchor_only": 0.303301,
+    "nll_ac7_1_dpo36_t2": 0.303761,
+    "nll_ac7_1_dpo36_anchor_only": 0.303392
+  },
+  "benchmarks": {
+    "anthropic_messages_antirep_6case": "6/6 (rep8 = 0.0)",
+    "grounded_faith_hard24": {
+      "think_pass": "24/24 (100.0%, 0 hallucinations)",
+      "direct_pass": "21/24 (87.50%)",
+      "think_mean_tokens": 428.4,
+      "direct_mean_tokens": 48.5
+    },
+    "grounded_faith_40": {
+      "think_pass": "39/40 (97.50%)",
+      "direct_pass": "38/40 (95.00%)",
+      "think_mean_tokens": 356.1,
+      "direct_mean_tokens": 41.0
+    },
+    "grounded_faith_64_combined": {
+      "think_pass": "63/64 (98.44%)",
+      "direct_pass": "59/64 (92.19%)"
+    },
+    "livecodebench_v6_64k": {
+      "lcb53_strict_raw_pass": "47/53 (88.68%)",
+      "lcb53_regraded_pass": "47/53 (88.68%)",
+      "hard20_disjoint_pass": "18/20 (90.00%, 0 cap_hits, 15038.7 mean_tokens)",
+      "leetcode_pass": "14/14 (100.0%)",
+      "medium_pass": "8/8 (100.0%)",
+      "hard45_pass": "39/45 (86.67%)",
+      "cap_hits": 1,
+      "mean_tokens": 16806.6,
+      "median_tokens": 15174,
+      "p90_tokens": 35454
+    },
+    "dsh_hermes_16task": {
+      "pass": "16/16 (100.0%)",
+      "total_tool_errors": 0,
+      "mean_tokens": 1202.2,
+      "delta_mean_tokens_vs_stock_t1_pct": -39.4,
+      "mean_turns": 5.94
+    },
+    "agentic19_native_dsml": {
+      "final_pass": "16/19 (84.21%)",
+      "public_pass": "18/19 (94.74%)",
+      "tool_call_validity_rate": 0.9948,
+      "total_tool_errors": 1,
+      "median_tokens": 6879,
+      "delta_median_tokens_vs_stock_t1_pct": -32.6,
+      "mean_tokens": 9063.5
+    },
+    "firecrawl_epistemic_10_x3": {
+      "overall_pass": "23/30 (76.67%)",
+      "url_claim_verify_pass": "12/12 (100.0%)",
+      "armchair_skip_count": 0,
+      "self_contained_math_unnecessary_scrapes": "0/6"
+    },
+    "gpqa_diamond_198": "running_solo_1epoch_will_append_upon_completion"
+  }
+}
