@@ -30,6 +30,9 @@ Exact objective on each prompt-matched (chosen y+, rejected y-) pair at depth T 
 License: MIT.
 """
 from __future__ import annotations
+import os as _os, pathlib as _pathlib
+_REPO_ROOT = _pathlib.Path(__file__).resolve().parents[1]
+_WS_ROOT = _REPO_ROOT.parent
 
 import argparse
 import json
@@ -45,7 +48,7 @@ from typing import Any
 
 import numpy as np
 
-TRAINER_SRC = Path("../mlx-stq-trainer/src")
+TRAINER_SRC = Path(str(_WS_ROOT / "mlx-stq-trainer/src"))
 sys.path.insert(0, str(TRAINER_SRC))
 
 from exl3_mlx import dsv41_turns as DT  # noqa: E402
@@ -89,7 +92,8 @@ class DPOConfig:
     beta: float = 2.0        # length-normalized DPO temperature (SimPO/RPO range: 1.5 - 3.0)
     lam_rpo: float = 0.25    # chosen NLL anchor preventing chosen-prob collapse
     lam_kl: float = 0.20     # sparse top-k KL anchor to Stock T=1
-    kl_window: int = 256
+    kl_window: int = 128
+    kl_stride: int = 0
     kl_topk: int = 128
     lr: float = 2e-5
     gate_lr_mult: float = 10.0
@@ -166,13 +170,28 @@ def _dpo_margin_masks(pos_row: dict[str, Any], neg_row: dict[str, Any]) -> tuple
     pos_ids, pos_ls = pos_row["input_ids"], int(pos_row["loss_start"])
     neg_ids, neg_ls = neg_row["input_ids"], int(neg_row["loss_start"])
 
-    # Restrict DPO contrast to <think>...</think> on single-turn verified long_pass pairs
+    # Restrict DPO contrast to <think>...</think> on single-turn verified long_pass AND multi-turn same_outcome_bloated_cost
+    # pairs so brevity gradients never unlearn valid <|DSML|> tool calls, while keeping full tool-call contrast on
+    # same_outcome_process_errors / causal-batching protocol errors and verify_fail pairs!
     if neg_row.get("dpo_contrast") == "long_pass":
         p_te = pos_row.get("think_end")
         n_te = neg_row.get("think_end")
         if p_te is not None and n_te is not None and int(p_te) >= pos_ls and int(n_te) >= neg_ls:
             m_pos[int(p_te) - pos_ls + 1 :] = 0.0
             m_neg[int(n_te) - neg_ls + 1 :] = 0.0
+    elif str(neg_row.get("dpo_contrast") or "") == "same_outcome_bloated_cost":
+        p_spans = pos_row.get("think_spans") or []
+        n_spans = neg_row.get("think_spans") or []
+        if p_spans and n_spans:
+            pm_think = np.zeros_like(m_pos)
+            for a, b in p_spans:
+                pm_think[max(0, int(a) - pos_ls) : max(0, int(b) - pos_ls + 1)] = 1.0
+            nm_think = np.zeros_like(m_neg)
+            for a, b in n_spans:
+                nm_think[max(0, int(a) - neg_ls) : max(0, int(b) - neg_ls + 1)] = 1.0
+            if (m_pos * pm_think).sum() >= 1.0 and (m_neg * nm_think).sum() >= 1.0:
+                m_pos *= pm_think
+                m_neg *= nm_think
 
     # Zero exact shared completion prefix when prompts match
     if pos_ls == neg_ls and pos_ids[:pos_ls] == neg_ids[:neg_ls]:
@@ -250,10 +269,11 @@ def _pair_grads(
         ids, ls = r["input_ids"], int(r["loss_start"])
         kl = None
         if cfg.lam_kl > 0:
-            # Anchor KL across BOTH strided assistant turns AND tail kl_window (never tool outputs!)
+            # Anchor KL on final kl_window assistant tokens (+ optional kl_stride if > 0; never tool outputs!)
             cand = np.flatnonzero(m_arr > 0.0)
             if len(cand) > 0:
-                rel = np.union1d(cand[::32], cand[max(0, len(cand) - cfg.kl_window) :])
+                tail_rel = cand[max(0, len(cand) - cfg.kl_window) :]
+                rel = np.union1d(cand[:: cfg.kl_stride], tail_rel) if cfg.kl_stride > 0 else tail_rel
                 idx_k, lp_k, _ = LP.teacher_topk(model, th[i], tp[i], rel + ls - 1, k=cfg.kl_topk)
                 kl = {"rel": rel, "idx": idx_k, "lp": lp_k, "w": 0.5 * cfg.lam_kl}
         dh, dpre, info = LP.head_ce_kl(model, hs[i], pres[i], ids, ls, ce_w=ce_w, kl=kl, stop=None)
@@ -433,6 +453,8 @@ def build_tokenized_pairs(
                     dropped["missing_chosen_or_rejected"] += 1
                     continue
                 prompt = r["prompt"]
+                sys_raw = r.get("system")
+                sys_str = str(sys_raw) if isinstance(sys_raw, str) and sys_raw else None
                 if is_direct:
                     schema = "single_turn_direct"
                     pos_c = str(ch.get("content") if isinstance(ch, dict) else ch or "")
@@ -441,8 +463,8 @@ def build_tokenized_pairs(
                     if not pos_c.strip() or not neg_c.strip() or t_open in pos_c or t_open in neg_c or t_close in pos_c or t_close in neg_c:
                         dropped["invalid_direct_side"] += 1
                         continue
-                    p_ids, p_ls, p_info = enc.row(prompt, pos_c, reasoning=None, effort=None)
-                    n_ids, n_ls, n_info = enc.row(prompt, neg_c, reasoning=None, effort=None)
+                    p_ids, p_ls, p_info = enc.row(prompt, pos_c, reasoning=None, effort=None, system=sys_str)
+                    n_ids, n_ls, n_info = enc.row(prompt, neg_c, reasoning=None, effort=None, system=sys_str)
                 else:
                     schema = "single_turn_think"
                     eff = int(r.get("effort") or 75)
@@ -456,8 +478,8 @@ def build_tokenized_pairs(
                     p_rea = str(ch.get("reasoning_content") or ch.get("reasoning") or "")
                     n_ans = str(rj.get("content") or "")
                     n_rea = str(rj.get("reasoning_content") or rj.get("reasoning") or "")
-                    p_ids, p_ls, p_info = enc.row(prompt, p_ans, reasoning=p_rea, effort=eff)
-                    n_ids, n_ls, n_info = enc.row(prompt, n_ans, reasoning=n_rea, effort=eff)
+                    p_ids, p_ls, p_info = enc.row(prompt, p_ans, reasoning=p_rea, effort=eff, system=sys_str)
+                    n_ids, n_ls, n_info = enc.row(prompt, n_ans, reasoning=n_rea, effort=eff, system=sys_str)
 
                 pos, p_why = _finish_row({"input_ids": p_ids, "loss_start": p_ls, **p_info}, f"dpo_{pair_idx:05d}_pos")
                 if pos is None:
@@ -513,7 +535,7 @@ def main() -> None:
     ap.add_argument("--dpo-pairs", required=True, help="Comma-separated paths to DPO pairs JSONL files")
     ap.add_argument("--init-ckpt", required=True, help="SFT checkpoint dir")
     ap.add_argument("--out", required=True, help="Output run dir")
-    ap.add_argument("--golden-val-jsonl", default="./loopdata_v3_golden_val48.jsonl",
+    ap.add_argument("--golden-val-jsonl", default=str(_REPO_ROOT / "loopdata_v3_golden_val48.jsonl"),
                     help="Pinned Golden Val JSONL to exclude from DPO pairs (prompt-prefix + row-hex)")
     ap.add_argument("--exclude-ids", default="", help="Comma-separated pair IDs to exclude (e.g. swapped into SFT)")
     ap.add_argument("--export-missing-npz", default="", help="If set, emit missing boundary-20 entries NPZ and exit")
@@ -523,6 +545,12 @@ def main() -> None:
     ap.add_argument("--beta", type=float, default=2.0)
     ap.add_argument("--lam-rpo", type=float, default=0.30)
     ap.add_argument("--lam-kl", type=float, default=0.20)
+    ap.add_argument("--kl-window", type=int, default=128)
+    ap.add_argument("--kl-stride", type=int, default=0)
+    ap.add_argument("--ckpt-every", type=int, default=30)
+    ap.add_argument("--val-every", type=int, default=60, help="Run Golden-Val48 NLL check every N steps (0 disables)")
+    ap.add_argument("--known-stock-t1", type=float, default=0.0, help="Optional known Stock T=1 NLL on Golden-Val48 to skip redundant T=1 pass")
+    ap.add_argument("--skip-init-val", action="store_true", help="Skip step-0 Golden-Val when init-ckpt was already evaluated")
     ap.add_argument("--lr", type=float, default=2e-5)
     ap.add_argument("--gate-lr-mult", type=float, default=15.0)
     ap.add_argument("--gm-lr-mult", type=float, default=15.0)
@@ -607,12 +635,15 @@ def main() -> None:
         beta=args.beta,
         lam_rpo=args.lam_rpo,
         lam_kl=args.lam_kl,
+        kl_window=args.kl_window,
+        kl_stride=args.kl_stride,
         lr=args.lr,
         gate_lr_mult=args.gate_lr_mult,
         gm_lr_mult=args.gm_lr_mult,
         lora_lr=args.lora_lr,
         tie_stream_gates=bool(args.tie_stream_gates),
         seed=args.seed,
+        ckpt_every=args.ckpt_every,
     )
     opt = T.new_opt(LP.loop_to_tensors(model.loop))
     entry_steps = {int(q): 0 for q in model.loop["entry"]}
@@ -622,6 +653,60 @@ def main() -> None:
     (out_dir / "run.json").write_text(
         json.dumps({"args": vars(args), "cfg": asdict(cfg), "pair_stats": pair_stats}, indent=2) + "\n"
     )
+
+    val_rows: list[dict[str, Any]] = []
+    if args.val_every > 0 and args.golden_val_jsonl and Path(args.golden_val_jsonl).is_file():
+        for ln in Path(args.golden_val_jsonl).read_text(encoding="utf-8").splitlines():
+            if ln.strip():
+                vr = json.loads(ln)
+                vhx = _row_hex(vr["input_ids"])
+                if vhx in official_idx:
+                    vr["entry"] = official_idx[vhx]
+                    val_rows.append(vr)
+
+    _stock_t1_cached: list[float] = [float(args.known_stock_t1)] if float(args.known_stock_t1) > 0.0 else []
+
+    def _run_golden_val(cur_step: int) -> None:
+        if not val_rows:
+            return
+        tv = time.perf_counter()
+        max_t = max(2, int(cfg.max_train_passes))
+        loop_ts = list(range(2, max_t + 1))
+        run_ts = loop_ts if _stock_t1_cached else [1, *loop_ts]
+        full_abl = (cur_step == cfg.steps)
+        res = LS.val_nll_multi(
+            model, val_rows, run_ts, scale=cfg.scale, batch=2, batch_tokens=16384,
+            include_control_t1=full_abl, include_anchor_t2=full_abl,
+        )
+        if not _stock_t1_cached:
+            _stock_t1_cached.append(float(res[1]))
+        n1 = _stock_t1_cached[0]
+        vrec: dict[str, Any] = {
+            "event": "val",
+            "step": cur_step,
+            "rows": len(val_rows),
+            "nll_by_T": {"1": round(n1, 6), **{str(t): round(float(res[t]), 6) for t in loop_ts}},
+            "gain_vs_stock_by_T": {str(t): round(n1 - float(res[t]), 6) for t in loop_ts},
+            "t_val_s": round(time.perf_counter() - tv, 1),
+        }
+        if full_abl:
+            c1 = float(res["control_t1"])
+            anc2 = float(res["anchor_t2"])
+            vrec["nll_t1_control"] = round(c1, 6)
+            vrec["nll_t2_anchor_only"] = round(anc2, 6)
+            vrec["loop_gain_by_T"] = {str(t): round(c1 - float(res[t]), 6) for t in loop_ts}
+            vrec["state_gain_t2"] = round(anc2 - float(res[2]), 6)
+        with log_p.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(vrec) + "\n")
+        lg_str = " ".join(f"T{t}={res[t]:.6f}" for t in loop_ts)
+        ctl_str = f"ctl={vrec['nll_t1_control']:.6f} lg={vrec['loop_gain_by_T']['2']:+.6f} " if full_abl else ""
+        print(
+            f"[dpo-val step={cur_step:03d}] T1={n1:.6f} {ctl_str}{lg_str} ({vrec['t_val_s']}s)",
+            flush=True,
+        )
+
+    if args.val_every > 0 and not args.skip_init_val:
+        _run_golden_val(0)
 
     rng = random.Random(cfg.seed)
     perm_cache: dict[int, list[int]] = {}
@@ -728,6 +813,8 @@ def main() -> None:
             ck = out_dir / f"step-{step+1:06d}"
             ck.mkdir(parents=True, exist_ok=True)
             LP.save_loop(ck / "loop", model.spec, model.loop, training={"step": step + 1, "cfg": asdict(cfg)})
+        if args.val_every > 0 and ((step + 1) % args.val_every == 0 or (step + 1) == cfg.steps):
+            _run_golden_val(step + 1)
 
 
 if __name__ == "__main__":

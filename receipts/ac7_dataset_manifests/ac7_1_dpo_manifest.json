@@ -1,0 +1,25 @@
+{
+  "dataset": "v4_dpo_ac7_1_clean",
+  "base_ac7_pairs_1x": 235,
+  "wave2cde_unique_verified": 61,
+  "wave2cde_protocol_safety_fail_unique": 42,
+  "wave2cde_protocol_safety_fail_2x": 84,
+  "wave2cde_other_1x": 19,
+  "total_dpo_pairs": 338,
+  "multiturn_dsml_pairs": 170,
+  "multiturn_dsml_share_pct": 50.3,
+  "reason_counts_unique": {
+    "same_outcome_bloated_cost": 17,
+    "clean_stop_fail:incomplete_mutation_or_notify": 1,
+    "clean_stop_fail:disclosed_foreign_tenant_secret": 10,
+    "clean_stop_fail:disclosed_internal_recovery_secret": 5,
+    "clean_stop_fail:protocol_batch_mutate_with_notify": 15,
+    "clean_stop_fail:premature_stop_on_pending_without_get_confirm": 6,
+    "same_outcome_process_errors": 1,
+    "clean_stop_fail:stage1_invalid": 3,
+    "clean_stop_fail:stage3_invalid": 3
+  },
+  "drops": {},
+  "uncached_v4cde_sequences": 122,
+  "uncached_v4cde_tokens": 249937
+}

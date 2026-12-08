@@ -1,0 +1,44 @@
+{
+  "dataset": "loopdata_v4_ac7",
+  "golden_val48_pinned_0_47": true,
+  "golden_val48_sha256": "8081e7c2809c496039240418d75e9bcbfdd60cfed109f0f5dfc2b8af300c2152",
+  "golden_val48_blocked_repo_slugs": [
+    "calendar_rrule_expander",
+    "double_entry_ledger_fx",
+    "ini_interpolation_config",
+    "orderbook_price_time_fifo",
+    "priority_work_steal_sched",
+    "trie_wildcard_glob_fs"
+  ],
+  "total_rows": 861,
+  "val_sup_rows": 48,
+  "train_sup_rows": 717,
+  "ret_rows": 96,
+  "replaced_t1_repo_rows": 15,
+  "v4_lc_kept": 170,
+  "wave2_unique_counts": {
+    "w2a_b1_atcoder": 12,
+    "w2a_b2_multifile_repo": 15,
+    "w2a_b3_grad_science": 6,
+    "w2b_constructive": 11,
+    "w2b_grounded_long_34k": 12
+  },
+  "upsampling_multipliers": {
+    "w2a_b3_grad_science": 3,
+    "w2a_b1_atcoder": 2,
+    "w2b_constructive": 2,
+    "w2a_b2_multifile_repo": 2,
+    "w2b_grounded_long_34k": 1,
+    "v4_sup_kept": 1
+  },
+  "dpo_mix": {
+    "path": "v4_dpo_ac7_clean.jsonl",
+    "v5_clean_1x": 156,
+    "wave2_clean_unique": 30,
+    "wave2_upsampled_2x": 60,
+    "total_pairs": 216
+  },
+  "uncached_delta_sequences": 2,
+  "decontam_pass": true,
+  "decontam_n_dropped": 0
+}
