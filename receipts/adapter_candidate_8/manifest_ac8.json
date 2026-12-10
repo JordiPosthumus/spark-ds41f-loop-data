@@ -1,0 +1,39 @@
+{
+  "sft_out": "/Users/jordiposthumus/SparkSetup/dsv41-loop-train/loopdata_v4_ac8/rows.clean.jsonl",
+  "golden_val48_pinned": 48,
+  "base_ac7_train_rows": 812,
+  "new_unique_sft_winners_by_wave": {
+    "w2a_post": 7,
+    "w2c": 24,
+    "w2c_c3": 12,
+    "w2d": 27,
+    "w2d_d4": 9,
+    "w2e": 24,
+    "w2f": 48,
+    "w2g": 32,
+    "w2h": 15,
+    "w2i": 26,
+    "w2j": 18
+  },
+  "new_upsampled_sft_rows": 346,
+  "total_sft_rows": 1206,
+  "sft_drops": {
+    "w2a_post:already_in_ac7": 33,
+    "w2a_post:golden_val48_slug_blocked": 6,
+    "w2f:audit_blocked_sft": 3
+  },
+  "dpo_out": "/Users/jordiposthumus/SparkSetup/dsv41-loop-train/v3_traces/v4_dpo_ac8_brevcal.jsonl",
+  "total_dpo_pairs": 417,
+  "multiturn_dpo_pairs": 199,
+  "dpo_stats": {
+    "kept:ac7_1_base": 329,
+    "scrubbed_audit_false_negative_id": 36,
+    "kept:w2c_new": 20,
+    "kept:w2e_new": 2,
+    "kept:w2g_new": 10,
+    "kept:w2i": 24,
+    "kept:w2j": 32
+  },
+  "uncached_v4ac8_sequences": 226,
+  "uncached_v4ac8_tokens": 1095768
+}

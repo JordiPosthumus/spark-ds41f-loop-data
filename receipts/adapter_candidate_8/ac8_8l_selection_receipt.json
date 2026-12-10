@@ -1,0 +1,38 @@
+{
+  "candidate": "adapter-candidate-8-8l_l28_35",
+  "recommended_gear": "Gear 1 (No-Loop 1-Pass 40L Anchor-Only: anchor_only=true, anchor_1pass=true, depth=2, cd_omega=0.0)",
+  "geometry": {
+    "core": [
+      28,
+      36
+    ],
+    "coda": [
+      36,
+      37
+    ],
+    "frozen_readout": [
+      38,
+      39
+    ],
+    "lora_rank": 64,
+    "entry_rank": 128
+  },
+  "golden_val48_nll": {
+    "stock_t1": 0.311941,
+    "gates0_pure_lora_1pass": 0.303248,
+    "gear1_anchor_1pass_40L": 0.303169,
+    "gear1_sft_best_40L": 0.302932,
+    "gear2_recurrent_2pass_48L": 0.305205,
+    "delta_gear1_vs_stock": -0.008772
+  },
+  "license": "MIT",
+  "files_sha256": {
+    "loop.json": "144866953377713c70c7d9bc5d8cfdbe14dac66eb07efe3117d1149b97aa4789",
+    "entry.safetensors": "6f1a3078a2ffe8c3ccaf7448d80eb80d7d6255c755350aafbbf0ee2e89b5fc52",
+    "core/adapter.safetensors": "61a090908a48539ac86ec8269b79be22396f84faa8209e617c8d602dee41749e",
+    "core/adapter_config.json": "cd9b31f535291a4467541d8d257716fe738581310d814c32c225bc52bc7939f9",
+    "coda/adapter.safetensors": "72757a45a531397684e4cc46a1444d6e2a387b3575f5dfbd97e3cf55f28c4a1c",
+    "coda/adapter_config.json": "6885da68ce734cb87f2d59d59bf8186a016c6bca9a0bb0c9d41cac6da5af556b",
+    "mtp_main_proj_folded_fp8_t2.safetensors": "14dc468d0a67e3f8882e31e741bc84fb272ea19842a9427d609d8bdeefd951d2"
+  }
+}

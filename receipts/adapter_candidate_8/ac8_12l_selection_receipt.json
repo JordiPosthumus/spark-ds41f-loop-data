@@ -1,0 +1,66 @@
+{
+  "candidate": "adapter-candidate-8-12l_l24_35_tbgae",
+  "recommended_gear": "Gear 1 (No-Loop 1-Pass 40L Anchor-Only: anchor_only=true, anchor_1pass=true, depth=2, cd_omega=0.0)",
+  "geometry": {
+    "core": [
+      24,
+      36
+    ],
+    "coda": [
+      36,
+      37
+    ],
+    "frozen_readout": [
+      38,
+      39
+    ],
+    "lora_rank": 64,
+    "entry_rank": 128
+  },
+  "golden_val48_nll": {
+    "stock_t1": 0.311941,
+    "gates0_pure_lora_1pass": 0.303814,
+    "gear1_anchor_1pass_40L": 0.303458,
+    "gear2_recurrent_2pass_52L": 0.305149,
+    "delta_gear1_vs_stock": -0.008483
+  },
+  "hardware_benchmarks_tp3_c82": {
+    "relative_single_stream_speed_gear1_vs_gear2": "1.242x (+24.2% faster decode in Gear 1)",
+    "groundedfaith_64_gear1": {
+      "think": "63/64 (98.4%)",
+      "direct": "59/64 (92.2%)",
+      "median_tokens": 218
+    },
+    "dsh_hermes_16_gear1": {
+      "pass": "16/16 (100.0%)",
+      "median_tokens": 881,
+      "delta_median_tokens_vs_stock": "-45.4%"
+    },
+    "agentic19_native_dsml": {
+      "gear1": "16/19 (84.2%, 6213t med, -39.1% vs Stock)",
+      "gear2": "17/19 (89.5%, 7131t med, 0 tool errors)"
+    },
+    "firecrawl_epistemic_10": {
+      "gear1": "22/30 (73.3%, 0 skips)",
+      "gear2": "24/30 (80.0%, 0 skips)"
+    },
+    "protocol_16": {
+      "gear1": "20/48 (41.7%)",
+      "gear2": "19/48 (39.6%)"
+    },
+    "antirep_6_64k": {
+      "gear1": "6/6 (rep8=0.0)",
+      "gear2": "6/6 (rep8=0.0)"
+    }
+  },
+  "license": "MIT",
+  "files_sha256": {
+    "loop.json": "a6181fd8e82c79a1c78d4a35e3eca75ce7494dafe07ea128b04734a21b678d84",
+    "entry.safetensors": "2553ffbaa8008a84adcb828b2ee4a4a4caf96799fe861202f993783067f4434d",
+    "core/adapter.safetensors": "9a4970e51246064b945f63d90fd025dbbd4baad720e38246a7167d4d3a36a01a",
+    "core/adapter_config.json": "1d51abb58c6472c5deec51ae4adf4abc87211276fa6ec88dfa8903d7785d7070",
+    "coda/adapter.safetensors": "a723fe320eabf47b05264ac2f2b37e1849c822ce4d3667ab2975382280cbd210",
+    "coda/adapter_config.json": "542459fad26ddac9c2399d9f3df0f96a85188ecab7706bce36a08fb0cbff1568",
+    "mtp_main_proj_folded_fp8_t2.safetensors": "124502d40b47bdbbea58f4c889ad1d5eb886072ccb4dfb4bbe2d699e55bbec75"
+  }
+}
