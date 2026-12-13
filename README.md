@@ -1,4 +1,16 @@
-# `spark-ds41f-loop-data`
+# [FROZEN & RETIRED] `spark-ds41f-loop-data`
+
+> [!IMPORTANT]
+> **THIS REPOSITORY IS FROZEN AND RETIRED — SUPERSEDED BY [`JordiPosthumus/ExamReflex`](https://github.com/JordiPosthumus/ExamReflex)**
+>
+> Controlled causal ablations falsified three core assumptions in our earlier recurrent-loop data & training pipeline:
+> 1. **Recurrent layer looping (`T = 2 / 3`) and Stage-2 `<think>`-masked DPO were unnecessary:** A pure **single-pass `17.39M`-parameter LoRA trained from scratch** on `8` late layers (`L30–37`, `r = 32`, `80%` of `DeepSeek-V4.1-Flash` frozen, zero loop, zero DPO) outperforms our `62.9M` recurrent + DPO checkpoints on `Agentic19` (`18 / 19` vs. `16 / 19`) while matching `18 / 20` on `LiveCodeBench v6 Hard-20` and `181 / 198` on `GPQA Diamond` at full single-pass speed.
+> 2. **Blind `L_(1)` shortest-of-N selection across all tasks pushed hard problems below their reasoning floor:** Same-question `PASS`-vs-`FAIL` forensics proved that while `24 / 24` mastered tasks and over-thinking spirals (`FAIL > PASS`) benefit from aggressive shortening, hard multi-constraint tasks exhibit a sharp **Under-Thinking Floor (`PASS > FAIL`)** where short traces fail and longer deliberation is load-bearing.
+> 3. **Active home:** All current 100% Pure-Stock datasets, single-pass `L30–37` weights, `GPQA Transferable` vs. `Arcane` receipts, and the **24-Rollout Optimal Trace-Length Database & Exam Reflex Generator** now live at **[`https://github.com/JordiPosthumus/ExamReflex`](https://github.com/JordiPosthumus/ExamReflex)** (companion write-ups on [`jordisblog.com`](https://jordisblog.com)).
+>
+> *This repository remains archived in read-only form solely to preserve historical `v1`–`v3` and `AC-6` / `AC-7.1` verification receipts.*
+
+---
 
 License-clean (**MIT / Apache-2.0 / CC-BY-4.0**), objectively verified, decontaminated on-policy training data and reproduction receipts for **5-target fused-friendly recurrent-depth loop adapters** on [`christopherowen/spark-ds41f`](https://github.com/christopherowen/spark-ds41f) (`DeepSeek-V4.1-Flash-1017`).
 
